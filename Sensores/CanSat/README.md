@@ -99,12 +99,16 @@ Para a IDE reconhecer a cópia incluída da biblioteca HuskyLens, copia a pasta
 | Gravity SEN0465 O2 | I2C | SDA GPIO6, SCL GPIO7, endereço 0x74 |
 | GUVA-S12SD UV | Analógico | AOUT GPIO0 |
 | MAX4466 | Analógico | OUT GPIO1 |
+| Buzzer ativo | Digital | S GPIO3, VCC 3,3 V, GND comum |
 | HuskyLens | UART0, 9600 baud | Husky TX para ESP RX GPIO4; Husky RX para ESP TX GPIO5 |
 | APC220 | UART1 | ESP TX GPIO16, ESP RX GPIO17 |
 
 O GPIO1 foi escolhido para o MAX4466 para resolver a colisão com o UV no
 GPIO0. Confirma esta ligação na placa antes de alimentar o circuito. Os
 sensores I2C partilham o mesmo barramento configurado a 100 kHz.
+O buzzer ativo emite um apito curto a cada segundo. Usa um módulo compatível
+com lógica de 3,3 V; não ligues diretamente ao GPIO um buzzer que exceda a
+corrente permitida pelo ESP32-C6.
 
 ## HuskyLens: reconhecimento e IDs
 

@@ -31,6 +31,7 @@ constexpr uint8_t SDA_PIN = 6;
 constexpr uint8_t SCL_PIN = 7;
 constexpr uint8_t UV_PIN = 0;
 constexpr uint8_t MIC_PIN = 1;
+constexpr uint8_t BUZZER_PIN = 3;
 constexpr uint8_t HUSKYLENS_RX_PIN = 4;
 constexpr uint8_t HUSKYLENS_TX_PIN = 5;
 constexpr uint8_t APC220_TX_PIN = 16;
@@ -52,6 +53,8 @@ constexpr uint32_t HUSKYLENS_BAUD_RATE = 9600;
 constexpr uint32_t HUSKYLENS_INTERVAL_MS = 200;
 constexpr uint32_t HUSKYLENS_TIMEOUT_MS = 30;
 constexpr uint32_t AUXILIARY_SENSOR_INTERVAL_MS = 200;
+constexpr uint32_t BUZZER_INTERVAL_MS = 1000;
+constexpr uint32_t BUZZER_PULSE_MS = 100;
 constexpr uint16_t MIC_SAMPLE_COUNT = 500;
 constexpr uint16_t MIC_SAMPLE_INTERVAL_US = 200;
 constexpr size_t AES_KEY_SIZE = 32;
@@ -89,9 +92,11 @@ uint32_t previousBmeStartTime = 0;
 uint32_t previousSgp30Time = 0;
 uint32_t previousAuxiliarySensorTime = 0;
 uint32_t previousHuskyLensTime = 0;
+uint32_t nextBuzzerTime = 0;
 uint32_t bmeReadingReadyAt = 0;
 uint32_t nextUvSampleTime = 0;
 uint8_t uvSampleCount = 0;
+bool buzzerOn = false;
 uint32_t uvMillivoltsSum = 0;
 uint32_t nextMicSampleTime = 0;
 uint16_t micSampleCount = 0;
@@ -130,6 +135,16 @@ struct TelemetrySample {
 };
 
 TelemetrySample latestTelemetrySample;
+
+// Emite um pulso curto por segundo sem bloquear o ciclo dos sensores.
+void updateBuzzer(uint32_t now) {
+  if (static_cast<int32_t>(now - nextBuzzerTime) < 0) return;
+
+  buzzerOn = !buzzerOn;
+  digitalWrite(BUZZER_PIN, buzzerOn ? HIGH : LOW);
+  nextBuzzerTime =
+      now + (buzzerOn ? BUZZER_PULSE_MS : BUZZER_INTERVAL_MS - BUZZER_PULSE_MS);
+}
 
 // Acrescenta uma leitura na sua posição fixa; null mantém o alinhamento se faltar.
 void addNullable(JsonArray values, float value) {
@@ -579,6 +594,9 @@ void sendTelemetry(const TelemetrySample &sample, uint32_t now,
 // Arranque: configura a serial, valida AES e inicializa sensores e temporizadores.
 void setup() {
   Serial.begin(115200);
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, LOW);
+  nextBuzzerTime = millis();
   Serial1.begin(APC220_BAUD_RATE, SERIAL_8N1, APC220_RX_PIN, APC220_TX_PIN);
   if (!initializeEncryption()) {
     Serial.println("{\"type\":\"telemetry_error\",\"error\":\"invalid_aes_key\"}");
@@ -599,8 +617,9 @@ void setup() {
 
 // Ciclo cooperativo: atualiza sensores em cache e transmite após a espera inicial, a cada 200 ms.
 void loop() {
+  updateBuzzer(millis());
   if (!encryptionReady) {
-    delay(1000);
+    delay(20);
     return;
   }
 
