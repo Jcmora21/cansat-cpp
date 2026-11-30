@@ -49,7 +49,7 @@ CSV_DELIMITER = ";"
 TELEMETRY_INTERVAL_MS = 200
 CSV_DECIMAL_COLUMNS = {
     "tempo",
-    "altitude",
+    "altura",
     "velocidade",
     "aceleracao",
     "forca_g",
@@ -100,7 +100,7 @@ csv_headers = [
     "cansat_id",
     "tempo",
     "estado",
-    "altitude",
+    "altura",
     "velocidade",
     "aceleracao",
     "temperatura",
@@ -191,7 +191,7 @@ REQUIRED_TOP_LEVEL_FIELDS = [
 ]
 
 REQUIRED_DATA_FIELDS = [
-    "altitude",
+    "altura",
     "velocity",
     "acceleration",
     "force_g",
@@ -261,6 +261,10 @@ def validate_telemetry_packet(packet, allow_sparse=False):
     if isinstance(data, dict):
         if not allow_sparse:
             for field in REQUIRED_DATA_FIELDS:
+                if field == "altura" and (
+                    "altura" in data or "altitude" in data
+                ):
+                    continue
                 if field not in data:
                     missing.append(f"data.{field}")
     else:
@@ -316,6 +320,7 @@ def validate_telemetry_packet(packet, allow_sparse=False):
         "mag_z",
         "heading",
         "sea_level_pressure_hpa",
+        "altitude",
         "sound_adc_sum",
         "sound_adc_sum_squares",
         "uv_millivolts",
@@ -683,7 +688,7 @@ def set_cansat_sea_level_pressure(message):
         sea_level_pressure_by_cansat[cansat_id] = float(pressure)
         cansat = get_cansat_state(cansat_id)
         cansat["last_derived_time_ms"] = None
-        cansat["last_derived_altitude"] = None
+        cansat["last_derived_altura"] = None
         cansat["last_derived_velocity"] = None
     return {
         "type": "p0_status",
@@ -694,7 +699,7 @@ def set_cansat_sea_level_pressure(message):
 
 
 def update_ground_station_calculations(parsed):
-    """Normaliza tempo e calcula na GS UV, altitude, velocidade, rumo e som."""
+    """Normaliza tempo e calcula na GS UV, altura, velocidade, rumo e som."""
     cansat_id = parsed.get("cansat_id")
     raw_mission_time = parsed.get("mission_time_ms")
     sequence = parsed.get("sequence")
@@ -734,10 +739,12 @@ def update_ground_station_calculations(parsed):
             cansat["seen_sequence_order"].clear()
             cansat["lost_sequences"].clear()
             cansat["lost_sequence_order"].clear()
+            cansat["invalid_crc_sequences"].clear()
+            cansat["invalid_crc_sequence_order"].clear()
             cansat["incomplete_sequences"].clear()
             cansat["incomplete_sequence_order"].clear()
             cansat["last_derived_time_ms"] = None
-            cansat["last_derived_altitude"] = None
+            cansat["last_derived_altura"] = None
             cansat["last_derived_velocity"] = None
             print(f"[Receiver] CanSat {cansat_id} reiniciou; a retomar sequencia.")
 
@@ -770,27 +777,27 @@ def update_ground_station_calculations(parsed):
         )
 
     pressure = parsed.get("pressao")
-    if not is_finite_number(parsed.get("altitude")) and (
+    if not is_finite_number(parsed.get("altura")) and (
         is_finite_number(pressure) and pressure > 0
     ):
         # Equação barométrica; P0 é a pressão de referência configurada no painel.
-        altitude = 44330.0 * (
+        altura = 44330.0 * (
             1.0 - (pressure / pressure_reference) ** 0.190294957
         )
-        parsed["altitude"] = altitude
+        parsed["altura"] = altura
         parsed["velocidade"] = None
         parsed["aceleracao"] = None
 
         with cansats_lock:
             cansat = get_cansat_state(cansat_id)
             previous_time = cansat["last_derived_time_ms"]
-            previous_altitude = cansat["last_derived_altitude"]
+            previous_altura = cansat["last_derived_altura"]
             previous_velocity = cansat["last_derived_velocity"]
-            if previous_time is not None and previous_altitude is not None:
+            if previous_time is not None and previous_altura is not None:
                 delta_ms = normalized_time - previous_time
                 if 0 < delta_ms <= 2000:
                     # Derivadas usam o intervalo real entre amostras, não a cadência ideal.
-                    velocity = (altitude - previous_altitude) / (delta_ms / 1000.0)
+                    velocity = (altura - previous_altura) / (delta_ms / 1000.0)
                     parsed["velocidade"] = velocity
                     if previous_velocity is not None:
                         parsed["aceleracao"] = (
@@ -802,7 +809,7 @@ def update_ground_station_calculations(parsed):
             else:
                 cansat["last_derived_velocity"] = None
             cansat["last_derived_time_ms"] = normalized_time
-            cansat["last_derived_altitude"] = altitude
+            cansat["last_derived_altura"] = altura
 
     magnetic_x = parsed.get("mag_x")
     magnetic_y = parsed.get("mag_y")
@@ -855,13 +862,15 @@ def new_cansat_state():
         "last_normalized_mission_time_ms": None,
         "mission_time_offset_ms": 0,  # Corrige o tempo quando o ESP32 reinicia.
         "last_derived_time_ms": None,
-        "last_derived_altitude": None,
+        "last_derived_altura": None,
         "last_derived_velocity": None,
         # Sets permitem consultas rápidas; deques limitam a memória usada.
         "seen_sequences": set(),
         "seen_sequence_order": deque(),
         "lost_sequences": set(),
         "lost_sequence_order": deque(),
+        "invalid_crc_sequences": set(),
+        "invalid_crc_sequence_order": deque(),
         "incomplete_sequences": set(),
         "incomplete_sequence_order": deque(),
         # Contadores cumulativos usados pelo painel e pelo diagnóstico da ligação.
@@ -878,19 +887,19 @@ def update_auto_csv_logging(parsed):
     global csv_logging_enabled
 
     cansat_id = parsed.get("cansat_id")
-    altitude = parsed.get("altitude")
+    altura = parsed.get("altura")
     state = parsed.get("estado")
     landed_states = {"SOLO", "LANDED", "ATERRADO", "ATERRAGEM"}
 
     if (
         cansat_id is None
-        or not is_finite_number(altitude)
+        or not is_finite_number(altura)
         or not isinstance(state, str)
     ):
         return
 
     now = time.time()
-    is_landed = state.strip().upper() in landed_states and altitude <= 0.1
+    is_landed = state.strip().upper() in landed_states and altura <= 0.1
     with cansats_lock:
         cansat = get_cansat_state(cansat_id)
         cansat["has_telemetry"] = True
@@ -945,6 +954,12 @@ def classify_sequence(cansat, sequence):
     if sequence in cansat["lost_sequences"]:
         forget_bounded_sequence(cansat, "lost_sequences", "lost_sequence_order", sequence)
         cansat["lost_packets"] -= 1
+    forget_bounded_sequence(
+        cansat,
+        "invalid_crc_sequences",
+        "invalid_crc_sequence_order",
+        sequence,
+    )
 
     forget_bounded_sequence(
         cansat, "incomplete_sequences", "incomplete_sequence_order", sequence
@@ -958,6 +973,7 @@ def classify_sequence(cansat, sequence):
             if (
                 missing_sequence not in cansat["seen_sequences"]
                 and missing_sequence not in cansat["incomplete_sequences"]
+                and missing_sequence not in cansat["invalid_crc_sequences"]
                 and missing_sequence not in cansat["lost_sequences"]
             ):
                 remember_bounded_sequence(
@@ -1183,6 +1199,22 @@ def transport_receiver(transport_factory=UDPTransport):
                     with cansats_lock:
                         cansat = get_cansat_state(cansat_id)
                         cansat["invalid_crc_packets"] += 1
+                        sequence = packet.get("sequence")
+                        if type(sequence) is int and sequence >= 0:
+                            if sequence in cansat["lost_sequences"]:
+                                forget_bounded_sequence(
+                                    cansat,
+                                    "lost_sequences",
+                                    "lost_sequence_order",
+                                    sequence,
+                                )
+                                cansat["lost_packets"] -= 1
+                            remember_bounded_sequence(
+                                cansat,
+                                "invalid_crc_sequences",
+                                "invalid_crc_sequence_order",
+                                sequence,
+                            )
                         packet_counts = get_packet_counts(cansat)
                     emit_event({
                         "type": "packet_status",
@@ -1237,7 +1269,7 @@ def transport_receiver(transport_factory=UDPTransport):
                 "mission_time_ms": mission_time_ms,
                 "tempo": mission_time_ms / 1000.0,
                 "estado": state,
-                "altitude": data_block.get("altitude"),
+                "altura": data_block.get("altura", data_block.get("altitude")),
                 "velocidade": data_block.get("velocity"),
                 "aceleracao": data_block.get("acceleration"),
                 "forca_g": data_block.get("force_g"),
@@ -1282,6 +1314,10 @@ def transport_receiver(transport_factory=UDPTransport):
             }
         else:
             parsed = packet
+
+        if "altura" not in parsed and "altitude" in parsed:
+            parsed["altura"] = parsed["altitude"]
+        parsed.pop("altitude", None)
 
         if is_protocol_packet:
             update_ground_station_calculations(parsed)

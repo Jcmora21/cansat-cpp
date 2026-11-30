@@ -7,14 +7,14 @@ Este repositório contém uma Ground Station para telemetria de **um ou vários 
 - Painel Web em tempo real com gráficos, estado de voo, indicadores e vista geral ou individual por CanSat.
 - Protocolo CANSAT-TLM v1, CRC32 para emissores simples e AES-GCM no firmware novo, com validação e estado de ligação.
 - Compatibilidade com um CanSat ou vários. O simulador incluído gera cinco CanSats; a GS não exige que todos estejam ativos.
-- Gravação automática em CSV, incluindo `cansat_id`, em `dados_voo/`; termina 30 segundos depois de todos os CanSats detetados reportarem aterragem (`SOLO` e altitude até 0,1 m).
+- Gravação automática em CSV, incluindo `cansat_id`, em `dados_voo/`; termina 30 segundos depois de todos os CanSats detetados reportarem aterragem (`SOLO` e altura até 0,1 m).
 - Integração HuskyLens: envia o ID do maior objeto reconhecido e permite associar descrições no dicionário da Ground Station.
 - Os CSV usam `;` como separador e codificação UTF-8 com BOM para abrir as colunas corretamente no Excel com configuração regional portuguesa. A telemetria enviada pelo CanSat continua no protocolo JSON CANSAT-TLM.
 - Depois de a gravação automática terminar, a receção e a visualização da telemetria continuam. Em modo LIVE, **Exportar CSV** descarrega o ficheiro completo da sessão, sem o limite do histórico visual.
 - Botão **Pausar captura**: deixa de atualizar gráficos e CSV, mas continua a receber, validar e confirmar os pacotes com ACK. Os pacotes recebidos durante a pausa são descartados.
 - Históricos de voo e gráficos limitados a 2000 amostras em memória.
 - Os eixos verticais dos gráficos ajustam-se aos dados visíveis, com margem de 20% abaixo do mínimo e acima do máximo.
-- O gráfico de altitude permite calcular e mostrar regressões lineares entre dois tempos de missão escolhidos pelo utilizador.
+- O gráfico de altura permite calcular e mostrar regressões lineares entre dois tempos de missão escolhidos pelo utilizador.
 - Exportação do CSV completo em modo LIVE, CSV/ZIP em modo replay e gráficos PNG; modo replay a partir de CSV.
 - Transporte UDP e variante serial para APC220. A página web está separada do código do servidor em `web/index.html`.
 
@@ -45,7 +45,7 @@ os atuais incluem O₂, som, resistência do gás e magnetómetro.
 | `data` | Objeto com medições dos sensores e estado do paraquedas. | Objeto JSON | `{...}` |
 | `link` | Objeto com métricas da ligação de rádio. | Objeto JSON | `{...}` |
 | `crc` | CRC32 do pacote simples, sem este campo, calculado sobre JSON canónico. O pacote AES-GCM usa a tag autenticadora do envelope. | Texto hexadecimal; ausente no pacote interno cifrado | `"C891D935"` |
-| `data.altitude` | Altitude. O simulador expressa em metros. | Número finito | `152.35` |
+| `data.altura` | Altura. O simulador expressa em metros. A GS também aceita `data.altitude` para compatibilidade com emissores antigos. | Número finito | `152.35` |
 | `data.velocity` | Velocidade vertical. O simulador expressa em m/s. | Número finito | `32.1` |
 | `data.acceleration` | Aceleração. O simulador expressa em m/s². | Número finito | `23.7` |
 | `data.force_g` | Força específica / aceleração medida em unidades de g. | Número finito | `3.4` |
@@ -129,7 +129,7 @@ pacotes por segundo (200 ms), cifrados com
 AES-256-GCM; o BME680 atualiza a 5 Hz e o SGP30 a 1 Hz, repetindo-se o último
 valor disponível entre leituras. Configura-se uma chave partilhada em
 `Sensores/CanSat/CanSatSecrets.h`, usada pela GS e pelo firmware. A GS calcula
-altitude, velocidade, aceleração e outros valores derivados; o campo
+altura, velocidade, aceleração e outros valores derivados; o campo
 **P0 ao nível do mar (hPa)** aplica-se localmente por CanSat. A HuskyLens e a
 ligação APC220 estão descritas em [Sensores/CanSat/README.md](Sensores/CanSat/README.md).
 O dicionário de IDs é guardado localmente no navegador e não é transmitido.
@@ -253,7 +253,7 @@ mesmas portas Web e WebSocket.
 ## Captura, dados e encerramento
 
 - **Pausar captura** interrompe os gráficos e a gravação CSV. A GS continua a receber e a enviar ACKs, mas não guarda os pacotes recebidos enquanto está pausada. **Retomar captura** reativa a gravação.
-- Em modo LIVE, a gravação automática termina 30 segundos depois de todos os CanSats detetados reportarem estado `SOLO` e altitude igual ou inferior a 0,1 m. A GS continua a receber e a mostrar telemetria; **Exportar CSV** descarrega o ficheiro completo gravado na sessão.
+- Em modo LIVE, a gravação automática termina 30 segundos depois de todos os CanSats detetados reportarem estado `SOLO` e altura igual ou inferior a 0,1 m. A GS continua a receber e a mostrar telemetria; **Exportar CSV** descarrega o ficheiro completo gravado na sessão.
 - Os ficheiros da sessão são criados em `dados_voo/` com nomes como `voo_cansat_AAAA-MM-DD_HH-MM-SS.csv`. Cada linha inclui `cansat_id`; os ficheiros antigos sem essa coluna continuam a poder ser carregados no replay.
 - Os CSV novos usam `;` como separador para compatibilidade com o Excel em português; o Replay continua a aceitar CSVs antigos separados por vírgula.
 - Prime `Ctrl+C` no terminal do simulador para o parar e, depois, no terminal da GS.

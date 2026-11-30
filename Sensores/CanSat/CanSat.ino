@@ -15,7 +15,7 @@
 #include <HUSKYLENS.h>
 #include <ArduinoJson.h>
 #include <mbedtls/base64.h>
-#include <mbedtls/gcm.h>
+#include <psa/crypto.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -47,14 +47,16 @@ constexpr uint32_t BME680_INTERVAL_MS = 200;
 constexpr uint32_t SGP30_INTERVAL_MS = 1000;
 constexpr uint32_t TELEMETRY_START_DELAY_MS = 10000;
 constexpr uint32_t TELEMETRY_INTERVAL_MS = 200;
+constexpr uint32_t TELEMETRY_PREPARE_LEAD_MS = 10;
 constexpr uint32_t APC220_BAUD_RATE = 9600;
 constexpr uint32_t APC220_INTERVAL_MS = TELEMETRY_INTERVAL_MS;
 constexpr uint32_t HUSKYLENS_BAUD_RATE = 9600;
 constexpr uint32_t HUSKYLENS_INTERVAL_MS = 200;
-constexpr uint32_t HUSKYLENS_TIMEOUT_MS = 30;
+constexpr uint32_t HUSKYLENS_TIMEOUT_MS = 100;
 constexpr uint32_t AUXILIARY_SENSOR_INTERVAL_MS = 200;
 constexpr uint32_t BUZZER_INTERVAL_MS = 1000;
 constexpr uint32_t BUZZER_PULSE_MS = 100;
+constexpr uint32_t BUZZER_ALARM_TOGGLE_MS = 100;
 constexpr uint16_t MIC_SAMPLE_COUNT = 500;
 constexpr uint16_t MIC_SAMPLE_INTERVAL_US = 200;
 constexpr size_t AES_KEY_SIZE = 32;
@@ -87,7 +89,9 @@ bool bmeReadingPending = false;
 uint32_t usbSequenceNumber = 0;
 uint32_t apc220SequenceNumber = 0;
 uint32_t nextTelemetryTime = 0;
+uint32_t nextTelemetryPreparationTime = 0;
 uint32_t nextApc220TelemetryTime = 0;
+uint32_t startupSensorAlarmUntil = 0;
 uint32_t previousBmeStartTime = 0;
 uint32_t previousSgp30Time = 0;
 uint32_t previousAuxiliarySensorTime = 0;
@@ -97,6 +101,9 @@ uint32_t bmeReadingReadyAt = 0;
 uint32_t nextUvSampleTime = 0;
 uint8_t uvSampleCount = 0;
 bool buzzerOn = false;
+bool startupSensorAlarm = false;
+bool startupAlarmWindowActive = false;
+bool telemetrySamplePrepared = false;
 uint32_t uvMillivoltsSum = 0;
 uint32_t nextMicSampleTime = 0;
 uint16_t micSampleCount = 0;
@@ -105,12 +112,13 @@ double micSumSquares = 0.0;
 uint8_t aesKey[AES_KEY_SIZE];
 uint64_t bootCounter = 0;  // Persistido na NVS para não repetir nonces após reinício.
 Preferences noncePreferences;
-mbedtls_gcm_context aesGcm;
+psa_key_id_t aesKeyId = PSA_KEY_ID_NULL;
 bool encryptionReady = false;
 char telemetryJson[MAX_TELEMETRY_JSON_SIZE];
-uint8_t encryptedTelemetry[MAX_TELEMETRY_JSON_SIZE];
+uint8_t encryptedTelemetry[MAX_TELEMETRY_JSON_SIZE + AES_GCM_TAG_SIZE];
 char encryptedTelemetryBase64[MAX_TELEMETRY_BASE64_SIZE];
 char sensorStatusText[160];
+char preparedSensorStatusText[sizeof(sensorStatusText)];
 StaticJsonDocument<2048> telemetryPacket;
 StaticJsonDocument<4096> encryptedEnvelope;
 
@@ -135,15 +143,49 @@ struct TelemetrySample {
 };
 
 TelemetrySample latestTelemetrySample;
+TelemetrySample preparedTelemetrySample;
 
 // Emite um pulso curto por segundo sem bloquear o ciclo dos sensores.
 void updateBuzzer(uint32_t now) {
+  if (startupAlarmWindowActive &&
+      static_cast<int32_t>(now - startupSensorAlarmUntil) < 0) {
+    if (startupSensorAlarm) {
+      if (static_cast<int32_t>(now - nextBuzzerTime) >= 0) {
+        buzzerOn = !buzzerOn;
+        digitalWrite(BUZZER_PIN, buzzerOn ? HIGH : LOW);
+        nextBuzzerTime = now + BUZZER_ALARM_TOGGLE_MS;
+      }
+      return;
+    }
+  } else if (startupAlarmWindowActive) {
+    startupAlarmWindowActive = false;
+    startupSensorAlarm = false;
+    if (buzzerOn) {
+      buzzerOn = false;
+      digitalWrite(BUZZER_PIN, LOW);
+      nextBuzzerTime = now + BUZZER_INTERVAL_MS;
+      return;
+    }
+  }
+
   if (static_cast<int32_t>(now - nextBuzzerTime) < 0) return;
 
   buzzerOn = !buzzerOn;
   digitalWrite(BUZZER_PIN, buzzerOn ? HIGH : LOW);
   nextBuzzerTime =
       now + (buzzerOn ? BUZZER_PULSE_MS : BUZZER_INTERVAL_MS - BUZZER_PULSE_MS);
+}
+
+void updateSensorStatus() {
+  snprintf(
+      sensorStatusText, sizeof(sensorStatusText),
+      "bme680=%s;sgp30=%s;tsl2561=%s;hmc5883l=%s;sen0465=%s;"
+      "max4466=configured;uv=configured;huskylens=%s",
+      bmeAvailable ? "ok" : "missing", sgpAvailable ? "ok" : "missing",
+      tslAvailable ? "ok" : "missing",
+      magnetometerAvailable ? "ok" : "missing",
+      oxygenAvailable ? "ok" : "missing",
+      huskylensAvailable ? "ok" : "missing");
 }
 
 // Acrescenta uma leitura na sua posição fixa; null mantém o alinhamento se faltar.
@@ -245,9 +287,17 @@ bool initializeEncryption() {
   }
   noncePreferences.end();
 
-  mbedtls_gcm_init(&aesGcm);
-  return mbedtls_gcm_setkey(&aesGcm, MBEDTLS_CIPHER_ID_AES, aesKey,
-                            AES_KEY_SIZE * 8) == 0;
+  if (psa_crypto_init() != PSA_SUCCESS) return false;
+
+  psa_key_attributes_t keyAttributes = PSA_KEY_ATTRIBUTES_INIT;
+  psa_set_key_type(&keyAttributes, PSA_KEY_TYPE_AES);
+  psa_set_key_bits(&keyAttributes, AES_KEY_SIZE * 8);
+  psa_set_key_usage_flags(&keyAttributes, PSA_KEY_USAGE_ENCRYPT);
+  psa_set_key_algorithm(&keyAttributes, PSA_ALG_GCM);
+  const psa_status_t keyStatus =
+      psa_import_key(&keyAttributes, aesKey, sizeof(aesKey), &aesKeyId);
+  psa_reset_key_attributes(&keyAttributes);
+  return keyStatus == PSA_SUCCESS;
 }
 
 // Inicializa os barramentos, deteta sensores e prepara as suas configurações.
@@ -299,30 +349,32 @@ void initializeSensors() {
   huskylensAvailable = huskylens.begin(Serial0);
   if (huskylensAvailable) {
     huskylensAvailable =
-        huskylens.writeAlgorithm(ALGORITHM_OBJECT_RECOGNITION);
+        huskylens.writeAlgorithm(ALGORITHM_OBJECT_CLASSIFICATION);
   }
   Serial.println(huskylensAvailable
-                     ? "[HuskyLens] Object Recognition pronto."
+                     ? "[HuskyLens] Object Classification pronto."
                      : "[HuskyLens] Indisponivel; verificar ligacoes e algoritmo.");
 
   analogReadResolution(12);
   analogSetPinAttenuation(UV_PIN, ADC_11db);
   analogSetPinAttenuation(MIC_PIN, ADC_11db);
-  snprintf(
-      sensorStatusText, sizeof(sensorStatusText),
-      "bme680=%s;sgp30=%s;tsl2561=%s;hmc5883l=%s;sen0465=%s;"
-      "max4466=configured;uv=configured;huskylens=%s",
-      bmeAvailable ? "ok" : "missing", sgpAvailable ? "ok" : "missing",
-      tslAvailable ? "ok" : "missing",
-      magnetometerAvailable ? "ok" : "missing",
-      oxygenAvailable ? "ok" : "missing",
-      huskylensAvailable ? "ok" : "missing");
+  updateSensorStatus();
 }
 
-// Escolhe o maior bloco reconhecido no frame atual; -1 significa sem deteção.
+// Guarda um ID válido e prefere a caixa de maior área; -1 significa sem deteção.
 void readHuskyLens(TelemetrySample &sample) {
   sample.huskylensId = -1;
-  if (!huskylensAvailable || !huskylens.request()) return;
+  if (!huskylensAvailable) {
+    huskylensAvailable = huskylens.begin(Serial0);
+    if (huskylensAvailable) {
+      huskylensAvailable =
+          huskylens.writeAlgorithm(ALGORITHM_OBJECT_CLASSIFICATION);
+    }
+  }
+  if (!huskylensAvailable || !huskylens.request()) {
+    huskylensAvailable = false;
+    return;
+  }
 
   int32_t largestBlockArea = 0;
   const int16_t resultCount = huskylens.available();
@@ -332,7 +384,7 @@ void readHuskyLens(TelemetrySample &sample) {
 
     const int32_t blockArea =
         static_cast<int32_t>(result.width) * result.height;
-    if (blockArea > largestBlockArea) {
+    if (sample.huskylensId <= 0 || blockArea > largestBlockArea) {
       largestBlockArea = blockArea;
       sample.huskylensId = result.ID;
     }
@@ -341,61 +393,56 @@ void readHuskyLens(TelemetrySample &sample) {
 
 // Faz a leitura BME680 sem bloquear à espera do fim da conversão.
 void updateBme680(TelemetrySample &sample, uint32_t now) {
-  if (!bmeAvailable) {
-    return;
-  }
-
   if (bmeReadingPending &&
       static_cast<int32_t>(now - bmeReadingReadyAt) >= 0) {
     if (bme.endReading() && bme.pressure > 0.0f) {
+      bmeAvailable = true;
       sample.temperature = bme.temperature;
       sample.humidity = bme.humidity;
       sample.pressure = bme.pressure / 100.0f;
       sample.gasResistanceKohm = bme.gas_resistance / 1000.0f;
+    } else {
+      bmeAvailable = false;
     }
     bmeReadingPending = false;
   }
 
-  if (!bmeReadingPending &&
-      now - previousBmeStartTime >= BME680_INTERVAL_MS) {
+  if (!bmeReadingPending && now - previousBmeStartTime >= BME680_INTERVAL_MS) {
     bmeReadingReadyAt = bme.beginReading();
     bmeReadingPending = bmeReadingReadyAt != 0;
+    bmeAvailable = bmeReadingPending;
     previousBmeStartTime = now;
   }
 }
 
 // Atualiza eCO2/TVOC a 1 Hz; entre leituras mantém os últimos valores em cache.
 void readSgp30(TelemetrySample &sample, uint32_t now) {
-  if (!sgpAvailable || now - previousSgp30Time < SGP30_INTERVAL_MS) {
-    return;
-  }
+  if (now - previousSgp30Time < SGP30_INTERVAL_MS) return;
   previousSgp30Time = now;
 
-  if (sgp.IAQmeasure()) {
+  sgpAvailable = sgp.IAQmeasure();
+  if (sgpAvailable) {
     sample.eco2 = sgp.eCO2;
     sample.tvoc = sgp.TVOC;
   }
 }
 
-// Lê a iluminância do TSL2561 quando o sensor foi detetado.
+// Atualiza a disponibilidade e lê a iluminância do TSL2561.
 void readTsl2561(TelemetrySample &sample) {
-  if (!tslAvailable) {
-    return;
-  }
   sensors_event_t event;
-  tsl.getEvent(&event);
-  if (isfinite(event.light) && event.light >= 0.0f) {
+  tslAvailable = tsl.getEvent(&event);
+  if (tslAvailable && isfinite(event.light) && event.light >= 0.0f) {
     sample.lux = event.light;
+  } else {
+    tslAvailable = false;
   }
 }
 
 // Lê os três eixos magnéticos; a GS calcula o rumo a partir deles.
 void readMagnetometer(TelemetrySample &sample) {
-  if (!magnetometerAvailable) {
-    return;
-  }
   sensors_event_t event;
-  magnetometer.getEvent(&event);
+  magnetometerAvailable = magnetometer.getEvent(&event);
+  if (!magnetometerAvailable) return;
   sample.magX = event.magnetic.x;
   sample.magY = event.magnetic.y;
   sample.magZ = event.magnetic.z;
@@ -414,9 +461,10 @@ void updateUv(TelemetrySample &sample, uint32_t now) {
   uvSampleCount = 0;
 }
 
-// Copia a concentração de oxigénio quando o sensor indica dados disponíveis.
+// Atualiza a disponibilidade e copia a concentração de oxigénio.
 void readOxygen(TelemetrySample &sample) {
-  if (oxygenAvailable && oxygenSensor.dataIsAvailable()) {
+  oxygenAvailable = oxygenSensor.dataIsAvailable();
+  if (oxygenAvailable) {
     sample.oxygenPercent = AllDataAnalysis.gasconcentration;
   }
 }
@@ -459,15 +507,19 @@ void sendEncryptedTelemetry(const uint8_t *plaintext, size_t plaintextLength,
                                 "CANSAT-TLM-ENC|1|%u",
                                 static_cast<unsigned>(CANSAT_ID));
   uint8_t tag[AES_GCM_TAG_SIZE];
+  size_t encryptedLength = 0;
   if (aadLength <= 0 ||
-      mbedtls_gcm_crypt_and_tag(
-          &aesGcm, MBEDTLS_GCM_ENCRYPT, plaintextLength, nonce, sizeof(nonce),
-          reinterpret_cast<const uint8_t *>(additionalData), aadLength,
-          plaintext,
-          encryptedTelemetry, sizeof(tag), tag) != 0) {
+      psa_aead_encrypt(
+          aesKeyId, PSA_ALG_GCM, nonce, sizeof(nonce),
+          reinterpret_cast<const uint8_t *>(additionalData),
+          static_cast<size_t>(aadLength), plaintext, plaintextLength,
+          encryptedTelemetry, sizeof(encryptedTelemetry), &encryptedLength) !=
+          PSA_SUCCESS ||
+      encryptedLength != plaintextLength + sizeof(tag)) {
     Serial.println("{\"type\":\"telemetry_error\",\"error\":\"encryption_failed\"}");
     return;
   }
+  memcpy(tag, encryptedTelemetry + plaintextLength, sizeof(tag));
 
   if (apc220) {
     if (plaintextLength != APC220_BINARY_PAYLOAD_SIZE) {
@@ -529,15 +581,15 @@ void sendEncryptedTelemetry(const uint8_t *plaintext, size_t plaintextLength,
 }
 
 // Cria a lista posicional e envia pela USB; envia também pelo APC220 quando devido.
-void sendTelemetry(const TelemetrySample &sample, uint32_t now,
-                   bool sendApc220) {
+void sendTelemetry(const TelemetrySample &sample, const char *statusText,
+                   uint32_t now, bool sendApc220) {
   telemetryPacket.clear();
   // Ordem fixa: tempo, estado dos sensores, temperatura, humidade, pressão,
   // resistência do gás, eCO2, TVOC, lux, tensão UV, O2, mag X/Y/Z,
   // soma ADC, soma dos quadrados ADC e quantidade de amostras do microfone.
   JsonArray packet = telemetryPacket.to<JsonArray>();
   packet.add(now);
-  packet.add(sensorStatusText);
+  packet.add(statusText);
   addNullable(packet, sample.temperature);
   addNullable(packet, sample.humidity);
   addNullable(packet, sample.pressure);
@@ -605,11 +657,19 @@ void setup() {
   encryptionReady = true;
   initializeSensors();
   const uint32_t now = millis();
+  startupSensorAlarm =
+      !bmeAvailable || !sgpAvailable || !tslAvailable ||
+      !magnetometerAvailable || !oxygenAvailable || !huskylensAvailable;
+  startupAlarmWindowActive = true;
+  startupSensorAlarmUntil = now + TELEMETRY_START_DELAY_MS;
+  nextBuzzerTime = now;
   previousBmeStartTime = now - BME680_INTERVAL_MS;
   previousSgp30Time = now - SGP30_INTERVAL_MS;
   previousAuxiliarySensorTime = now - AUXILIARY_SENSOR_INTERVAL_MS;
   // Dá 10 s para estabilização antes do primeiro pacote; depois mantém slots de 200 ms.
   nextTelemetryTime = now + TELEMETRY_START_DELAY_MS;
+  nextTelemetryPreparationTime =
+      nextTelemetryTime - TELEMETRY_PREPARE_LEAD_MS;
   nextApc220TelemetryTime = nextTelemetryTime;
   nextUvSampleTime = now;
   nextMicSampleTime = micros();
@@ -640,23 +700,40 @@ void loop() {
     readHuskyLens(latestTelemetrySample);
   }
 
+  updateSensorStatus();
   const uint32_t telemetryNow = millis();
+  if (!telemetrySamplePrepared &&
+      static_cast<int32_t>(telemetryNow - nextTelemetryPreparationTime) >= 0 &&
+      static_cast<int32_t>(telemetryNow - nextTelemetryTime) < 0) {
+    preparedTelemetrySample = latestTelemetrySample;
+    memcpy(preparedSensorStatusText, sensorStatusText,
+           sizeof(preparedSensorStatusText));
+    telemetrySamplePrepared = true;
+  }
+
   if (static_cast<int32_t>(telemetryNow - nextTelemetryTime) >= 0) {
     const bool sendApc220 =
         static_cast<int32_t>(telemetryNow - nextApc220TelemetryTime) >= 0;
-    sendTelemetry(latestTelemetrySample, nextTelemetryTime, sendApc220);
+    const TelemetrySample &sample = telemetrySamplePrepared
+                                        ? preparedTelemetrySample
+                                        : latestTelemetrySample;
+    const char *statusText = telemetrySamplePrepared
+                                 ? preparedSensorStatusText
+                                 : sensorStatusText;
+    sendTelemetry(sample, statusText, nextTelemetryTime, sendApc220);
     nextTelemetryTime += TELEMETRY_INTERVAL_MS;
+    nextTelemetryPreparationTime =
+        nextTelemetryTime - TELEMETRY_PREPARE_LEAD_MS;
     const uint32_t afterSend = millis();
+    telemetrySamplePrepared = false;
     if (sendApc220) {
       nextApc220TelemetryTime += APC220_INTERVAL_MS;
     }
-    // Se o processamento atrasou, salta slots e avança o contador sem enviar em rajada.
+    // Salta slots atrasados sem inventar números de sequência para pacotes não enviados.
     while (static_cast<int32_t>(afterSend - nextTelemetryTime) >= 0) {
-      ++usbSequenceNumber;
       nextTelemetryTime += TELEMETRY_INTERVAL_MS;
     }
     while (static_cast<int32_t>(afterSend - nextApc220TelemetryTime) >= 0) {
-      ++apc220SequenceNumber;
       nextApc220TelemetryTime += APC220_INTERVAL_MS;
     }
   }

@@ -83,12 +83,17 @@ biblioteca para a pasta `libraries` do Arduino IDE ou instala a biblioteca
 DFRobot correspondente.
 
 `Wire`, `SPI` e as funções ADC são fornecidas pelo core ESP32 Arduino.
+O sketch foi compilado com o core ESP32 Arduino 4.0.0 para a placa
+**ESP32-C6 Dev Module**. A cifra AES-GCM usa a API PSA (`psa/crypto.h`) do core.
 
 Para a IDE reconhecer a cópia incluída da biblioteca HuskyLens, copia a pasta
 `Sensores/CanSat_ESP/HUSKYLENS/HUSKYLENS` para a pasta
 `libraries/HUSKYLENS` do sketchbook Arduino e reinicia a IDE.
 
 ## Mapa de ligações usado pelo sketch
+
+Para uma tabela autónoma de ligações, incluindo o APC220 recetor e notas de
+alimentação, consulta [`LIGACOES_CANSAT.md`](../../LIGACOES_CANSAT.md).
 
 | Sensor | Interface | Pinos/endereços |
 |---|---|---|
@@ -118,12 +123,15 @@ lógicos devem seguir as especificações do teu módulo; não apliques 5 V aos
 GPIOs do ESP32-C6. A UART da HuskyLens usa 9600 baud. Mantém **USB CDC On
 Boot** ativado na configuração da placa para a saída USB a 115200 baud.
 
-No ecrã da HuskyLens, seleciona **Object Recognition**, aprende os objetos e
-atribui-lhes IDs. O firmware também seleciona esse algoritmo ao iniciar. A
-cada pedido, lê os blocos reconhecidos e transmite o ID do bloco de maior
-área; sem deteção envia `null` pela USB e `-1` no payload binário. Se a câmera
-estiver desligada ou não aceitar o algoritmo, o firmware continua a transmitir
-os outros sensores e indica `huskylens=missing` em `sensor_status`.
+No ecrã da HuskyLens, seleciona **Object Classification** e aprende os objetos
+com os IDs pretendidos. O firmware também seleciona esse algoritmo ao iniciar.
+Os pedidos UART têm timeout de 100 ms para permitir que a câmera responda a
+9600 baud. A cada pedido, transmite o ID válido reconhecido; se houver vários,
+prefere o bloco de maior área. Também aceita resultados com área zero, desde
+que tenham um ID válido. Sem deteção envia `null` pela USB e `-1` no payload
+binário. Se a câmera estiver desligada ou não responder ao pedido, o firmware
+continua a transmitir os outros sensores e indica `huskylens=missing` em
+`sensor_status`.
 
 Na Ground Station, o botão **Dicionário HuskyLens** permite associar um nome
 ou significado a cada ID. O dicionário é guardado no armazenamento local do
@@ -131,6 +139,25 @@ navegador e pode conter quantas entradas o espaço disponível permitir. A
 descrição não é enviada pelo CanSat nem ocupa espaço no APC220; o rádio envia
 apenas o ID numérico. IDs aprendidos na HuskyLens e descrições na GS são duas
 configurações independentes que têm de corresponder.
+
+### Teste isolado da HuskyLens
+
+Para testar a câmera sem os outros sensores, abre
+`HuskyLens_Test/HuskyLens_Test.ino` no Arduino IDE, seleciona **ESP32C6 Dev
+Module** e carrega o sketch. Abre o Monitor Serial a 115200 baud. O teste usa
+UART0 a 9600 baud nos GPIO4 (RX) e GPIO5 (TX), tenta selecionar
+**Object Classification** e imprime o resultado de cada pedido.
+
+- `[OK] Handshake recebido` confirma a comunicação UART.
+- `[OK] Object Classification selecionado` confirma o comando do algoritmo.
+- `[OK] Pedido recebido; sem deteccoes neste frame` confirma a comunicação,
+  mas indica que não houve resultado nesse frame.
+- `[DETECAO ...]` mostra cada resultado e o ID devolvido pela câmera.
+- `[ERRO]` no handshake aponta para protocolo, baudrate ou ligações; erro
+  apenas no pedido indica que a câmera deixou de responder depois de iniciar.
+
+O sketch tenta novamente inicializar a câmera a cada 2 segundos após uma
+falha. Fecha o Monitor Serial antes de voltares a carregar o firmware principal.
 
 ## Ligação e receção pelo APC220
 
@@ -182,6 +209,12 @@ ser confirmado em teste.
   900 mV = índice 10, limitado à escala 0–10. É uma estimativa a validar
   contra uma referência UV.
 - `sound_level_dbfs` é relativo à escala ADC e não é dB SPL calibrado.
+- O MAX4466 no GPIO1 recolhe grupos de 500 amostras e envia `sound_adc_sum`,
+  `sound_adc_sum_squares` e `sound_sample_count` pela USB e pelo APC220. A GS
+  descodifica estes campos, calcula `sound_rms_adc` e, se o RMS for maior que
+  zero, `sound_level_dbfs`. Antes do primeiro grupo completo, as três posições
+  são `null` pela USB e a contagem é zero no APC220; isso não interrompe os
+  restantes campos nem a telemetria.
 - O HMC5883L produz magnetómetro/rumo magnético; não substitui um IMU.
   Acelerómetro, giroscópio, atitude, paraquedas e métricas de rádio não são
   incluídos porque esta versão não os mede. Os sensores não encontrados são
@@ -212,8 +245,14 @@ ser confirmado em teste.
    transmitiu. Altitude, velocidade e aceleração passam a ser calculadas pela
    GS e guardadas no CSV.
 
-O agendamento USB e APC220 usa intervalos nominais de 200 ms; o tempo do
-pacote regista o instante do slot que originou a amostra. Se o sensor, a
-serial ou o processador atrasar um slot, a GS mantém a lacuna no tempo/na
-sequência em vez de inventar uma leitura. O SGP30 continua a atualizar a 1 Hz,
-pelo que o seu último valor é repetido nos pacotes intermédios.
+O agendamento USB e APC220 usa intervalos nominais de 200 ms. Aos 190 ms o
+firmware guarda uma cópia dos valores em cache para o pacote seguinte; se não
+conseguir fazê-lo antes do prazo, envia no slot dos 200 ms os últimos valores
+que já estavam guardados, em vez de esperar por uma nova leitura. O SGP30
+atualiza a 1 Hz, pelo que o último valor é repetido nos pacotes intermédios.
+O estado dos sensores é atualizado durante o ciclo de execução e enviado na
+telemetria, permitindo à GS mostrar falhas sem reiniciar a placa. O alarme
+rápido do buzzer é decidido apenas pela verificação inicial, durante os 10
+segundos antes do primeiro pacote; falhas detetadas depois do arranque não
+ativam esse alarme. Depois desse período mantém o apito curto normal de 1 em
+1 segundo.

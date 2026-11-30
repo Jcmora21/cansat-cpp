@@ -780,7 +780,7 @@ int main(int argc, char **argv) {
           {"data",
            {
 
-               {"altitude", std::round(alt_medida * 100.0) / 100.0},
+               {"altura", std::round(alt_medida * 100.0) / 100.0},
 
                {"velocity", std::round(cansat.velocidade * 100.0) / 100.0},
 

@@ -229,7 +229,7 @@
                             Recebidos
                         </th>
                         <th style="text-align:left; padding:10px; color:#cbd5e1; font-weight:bold;">
-                            Pacotes perdidos
+                            Sequências em falta
                         </th>
                         <th style="text-align:left; padding:10px; color:#cbd5e1; font-weight:bold;">
                             Duplicados
@@ -389,7 +389,7 @@
     </div>
 
     <div class="telemetry-card">
-        <h3>📏 Referência de pressão para altitude</h3>
+        <h3>📏 Referência de pressão para altura</h3>
         <div style="display:flex;align-items:end;gap:10px;flex-wrap:wrap;">
             <label for="p0Input" style="display:flex;flex-direction:column;gap:4px;font-size:0.85em;color:#cbd5e1;">
                 P0 ao nível do mar (hPa)
@@ -402,7 +402,7 @@
         </div>
         <div style="font-size:0.78em;color:#64748b;margin-top:8px;">
             Introduz a pressão de referência ao nível do mar em hPa. A GS usa este valor
-            para calcular altitude, velocidade e aceleração do CanSat selecionado
+            para calcular altura, velocidade e aceleração do CanSat selecionado
             (ou do último a transmitir).
             Intervalo aceite: 100–1200 hPa.
         </div>
@@ -461,15 +461,15 @@
         let windSamples = []; // {dx, dy, dt} approx during descent
 
         const chartConfigs = [
-            { id: 'chartAlt', key: 'altitude', label: 'Altitude (m)', color: '#38bdf8' },
+            { id: 'chartAlt', key: 'altura', label: 'Altura (m)', color: '#38bdf8' },
             { id: 'chartVel', key: 'velocidade', label: 'Velocidade (m/s)', color: '#fbbf24' },
             { id: 'chartG', key: 'forca_g', label: 'Força-G (g)', color: '#f43f5e' },
             { id: 'chartCO2', key: 'eco2', label: 'eCO2 (ppm)', color: '#34d399' },
             { id: 'chartTemp', key: 'temperatura', label: 'Temperatura (°C)', color: '#ec4899' },
             { id: 'chartPress', key: 'pressao', label: 'Pressão (hPa)', color: '#8b5cf6' },
-            { id: 'chartHum', key: 'humidade', label: 'Humidade (%)', color: '#06b6d4', decimals: 2 },
-            { id: 'chartUV', key: 'uv', label: 'Índice UV (0–10)', color: '#eab308', decimals: 2 },
-            { id: 'chartOxygen', key: 'oxygen_percent', label: 'Oxigénio (%)', color: '#2dd4bf', decimals: 2 },
+            { id: 'chartHum', key: 'humidade', label: 'Humidade (%)', color: '#06b6d4' },
+            { id: 'chartUV', key: 'uv', label: 'Índice UV (0–10)', color: '#eab308' },
+            { id: 'chartOxygen', key: 'oxygen_percent', label: 'Oxigénio (%)', color: '#2dd4bf' },
             { id: 'chartSoundRms', key: 'sound_rms_adc', label: 'Som RMS (contagens ADC)', color: '#fb923c' },
             { id: 'chartSoundDbfs', key: 'sound_level_dbfs', label: 'Som relativo (dBFS, não calibrado)', color: '#c084fc' }
         ];
@@ -523,37 +523,37 @@
             data.forEach((value, index) => {
                 if (value === null || value === undefined || value === '') return;
                 const time = parseChartTime(labels[index]);
-                const altitude = Number(value);
+                const altura = Number(value);
                 if (
                     time !== null &&
                     time >= startTime &&
                     time <= endTime &&
-                    Number.isFinite(altitude)
+                    Number.isFinite(altura)
                 ) {
-                    points.push({ time, altitude });
+                    points.push({ time, altura });
                 }
             });
             if (points.length < 2) return null;
 
             const meanTime = points.reduce((sum, point) => sum + point.time, 0) / points.length;
-            const meanAltitude = points.reduce((sum, point) => sum + point.altitude, 0) / points.length;
+            const meanAltura = points.reduce((sum, point) => sum + point.altura, 0) / points.length;
             let timeVariance = 0;
             let timeAltitudeCovariance = 0;
             points.forEach(point => {
                 const timeOffset = point.time - meanTime;
                 timeVariance += timeOffset * timeOffset;
-                timeAltitudeCovariance += timeOffset * (point.altitude - meanAltitude);
+                timeAltitudeCovariance += timeOffset * (point.altura - meanAltura);
             });
             if (timeVariance === 0) return null;
 
             const slope = timeAltitudeCovariance / timeVariance;
             return {
                 slope,
-                intercept: meanAltitude - slope * meanTime,
+                intercept: meanAltura - slope * meanTime,
                 meanTime,
-                meanAltitude,
-                startAltitude: meanAltitude + slope * (startTime - meanTime),
-                endAltitude: meanAltitude + slope * (endTime - meanTime)
+                meanAltura,
+                startAltura: meanAltura + slope * (startTime - meanTime),
+                endAltura: meanAltura + slope * (endTime - meanTime)
             };
         }
 
@@ -665,8 +665,8 @@
                     const interceptSign = regression.intercept < 0 ? '−' : '+';
                     const interceptMagnitude = Math.abs(regression.intercept);
                     const equationText =
-                        `h(t) = ${regression.slope.toFixed(3)}t ${interceptSign} ` +
-                        `${interceptMagnitude.toFixed(3)} m`;
+                        `h(t) = ${regression.slope.toFixed(2)}t ${interceptSign} ` +
+                        `${interceptMagnitude.toFixed(2)} m`;
                     equations.push(
                         viewMode === 'general' && chart.data.datasets.length > 1
                             ? `${dataset.label}: ${equationText}`
@@ -675,8 +675,8 @@
 
                     const startX = xScale.getPixelForValue(startIndex);
                     const endX = xScale.getPixelForValue(endIndex);
-                    const startY = yScale.getPixelForValue(regression.startAltitude);
-                    const endY = yScale.getPixelForValue(regression.endAltitude);
+                    const startY = yScale.getPixelForValue(regression.startAltura);
+                    const endY = yScale.getPixelForValue(regression.endAltura);
                     context.save();
                     context.beginPath();
                     context.rect(
@@ -744,13 +744,13 @@
                         if (!regression) return;
                         dataMin = Math.min(
                             dataMin,
-                            regression.startAltitude,
-                            regression.endAltitude
+                            regression.startAltura,
+                            regression.endAltura
                         );
                         dataMax = Math.max(
                             dataMax,
-                            regression.startAltitude,
-                            regression.endAltitude
+                            regression.startAltura,
+                            regression.endAltura
                         );
                     });
                 }
@@ -793,19 +793,38 @@
                                 callback: function(value) {
                                     const rawLabel = this.getLabelForValue(value);
                                     if (!rawLabel) return '';
-                                    const num = Math.round(parseFloat(rawLabel.toString().replace('s', '')));
-                                    return isNaN(num) ? rawLabel : num + 's';
+                                    const num = parseFloat(rawLabel.toString().replace('s', ''));
+                                    return isNaN(num) ? rawLabel : num.toFixed(2) + 's';
                                 }
                             }
                         }, 
                         y: { 
                             bounds: 'data',
                             grid: { color: '#334155' },
-                            ticks: { color: '#94a3b8' } 
+                            ticks: {
+                                color: '#94a3b8',
+                                callback: value => Number.isFinite(Number(value))
+                                    ? Number(value).toFixed(2)
+                                    : value
+                            }
                         } 
                     },
                     plugins: {
                         legend: { display: true },
+                        tooltip: {
+                            callbacks: {
+                                title: items => {
+                                    const time = parseChartTime(items[0]?.label);
+                                    return time === null ? '' : `${time.toFixed(2)} s`;
+                                },
+                                label: context => {
+                                    const value = Number(context.parsed.y);
+                                    return `${context.dataset.label}: ${
+                                        Number.isFinite(value) ? value.toFixed(2) : context.parsed.y
+                                    }`;
+                                }
+                            }
+                        },
                         annotation: {
                             annotations: {}
                         }
@@ -911,10 +930,7 @@
             const max = Math.max(...validData);
             const avg = validData.reduce((a, b) => a + b, 0) / validData.length;
 
-            const decimals = chartConfigs.find(cfg => cfg.id === cfgId)?.decimals;
-            const format = value => decimals !== undefined
-                ? formatTelemetryValue(value, '', decimals)
-                : Number.isInteger(value) ? String(value) : value.toFixed(1);
+            const format = value => formatTelemetryValue(value, '', 2);
             document.getElementById(`min-${cfgId}`).innerText = format(min);
             document.getElementById(`max-${cfgId}`).innerText = format(max);
             document.getElementById(`avg-${cfgId}`).innerText = format(avg);
@@ -1264,8 +1280,8 @@
             const v = data.velocidade !== undefined && data.velocidade !== null
                 ? Number(data.velocidade)
                 : null;
-            const alt = data.altitude !== undefined && data.altitude !== null
-                ? Number(data.altitude)
+            const altura = data.altura !== undefined && data.altura !== null
+                ? Number(data.altura)
                 : null;
             const tempo = data.tempo !== undefined && data.tempo !== null
                 ? Number(data.tempo)
@@ -1277,11 +1293,11 @@
             // Vertical speed: prefer provided velocidade; else derive from altitude delta
             let vVert = Number.isFinite(v) ? v : null;
             if (vVert === null && previousAlt !== null && previousTempo !== null &&
-                Number.isFinite(alt) && Number.isFinite(tempo)) {
+                Number.isFinite(altura) && Number.isFinite(tempo)) {
                 const dt = tempo - previousTempo;
-                if (dt > 0) vVert = (alt - previousAlt) / dt;
+                if (dt > 0) vVert = (altura - previousAlt) / dt;
             }
-            if (Number.isFinite(alt)) lastAltByCansat[cansatKey] = alt;
+            if (Number.isFinite(altura)) lastAltByCansat[cansatKey] = altura;
             if (Number.isFinite(tempo)) lastTempoByCansat[cansatKey] = tempo;
 
             const dot = document.getElementById('paraDot');
@@ -1300,9 +1316,9 @@
 
             // Convention: positive velocidade often means downward in many CanSat firmwares; we treat magnitude
             const speedDown = Math.abs(vVert);
-            // Heuristic: if altitude increasing → ascent
-            const ascendingByAltitude = previousAlt !== null && Number.isFinite(alt) &&
-                alt > previousAlt + 0.3;
+            // Heuristic: if height is increasing → ascent
+            const ascendingByAltitude = previousAlt !== null && Number.isFinite(altura) &&
+                altura > previousAlt + 0.3;
             const ascending = ascendingByAltitude ||
                 (vVert > 0.5 && (data.estado || '').toLowerCase().includes('subi'));
 
@@ -1596,8 +1612,8 @@
 
         function updateGauges(data) {
             const cansatKey = String(data.cansat_id ?? 1);
-            const alt = data.altitude !== undefined && data.altitude !== null
-                ? Number(data.altitude)
+            const altura = data.altura !== undefined && data.altura !== null
+                ? Number(data.altura)
                 : null;
             const tempo = data.tempo !== undefined && data.tempo !== null
                 ? Number(data.tempo)
@@ -1607,15 +1623,15 @@
                 : null;
             const previousAlt = lastAltByCansat[cansatKey] ?? null;
             const previousTempo = lastTempoByCansat[cansatKey] ?? null;
-            if (previousAlt !== null && Number.isFinite(alt) &&
+            if (previousAlt !== null && Number.isFinite(altura) &&
                 previousTempo !== null && Number.isFinite(tempo)) {
                 const dt = tempo - previousTempo;
-                if (dt > 0.05) vs = (alt - previousAlt) / dt;
+                if (dt > 0.05) vs = (altura - previousAlt) / dt;
             }
             const pitch = data.pitch !== undefined ? parseFloat(data.pitch) : 0;
             const roll = data.roll !== undefined ? parseFloat(data.roll) : 0;
 
-            drawAltimeter(alt);
+            drawAltimeter(altura);
             drawVSI(vs);
             drawAttitude(pitch, roll);
         }
@@ -1633,7 +1649,7 @@ let pendingP0CansatId = null;
 
 const cansatOfflinePeriods = {};
 
-function formatTelemetryValue(value, unit = '', decimals) {
+function formatTelemetryValue(value, unit = '', decimals = 2) {
     if (value === undefined) return undefined;
     if (value === null) return 'Indisponível';
     if (decimals !== undefined && Number.isFinite(Number(value))) {
@@ -2173,6 +2189,10 @@ function selectCansat(id) {
         function processPacket(data, fromReplay = false) {
             if (!fromReplay && currentMode === 'replay') return; // ignore live while in replay
             if (!fromReplay && !captureEnabled) return;
+            if (data.altura === undefined || data.altura === null) {
+                data.altura = data.altitude;
+            }
+            delete data.altitude;
             if (!fromReplay) {
                 rawDataLog.push(data);
                 if (rawDataLog.length > maxClientHistory) {
@@ -2260,7 +2280,7 @@ function selectCansat(id) {
                 "Pacote ID": data.id,
                 "Tempo": formatTelemetryValue(data.tempo, "s"),
                 "Estado Voo": formatTelemetryValue(data.estado),
-                "Altitude": formatTelemetryValue(data.altitude, "m"),
+                "Altura": formatTelemetryValue(data.altura, "m"),
                 "Velocidade": formatTelemetryValue(data.velocidade, "m/s"),
                 "Força-G": formatTelemetryValue(data.forca_g, "g"),
                 "Aceleração": formatTelemetryValue(data.aceleracao, "m/s²"),
@@ -2278,7 +2298,7 @@ function selectCansat(id) {
                     ? undefined
                     : data.sound_level_dbfs === null
                         ? "Indisponível"
-                        : `${data.sound_level_dbfs} dBFS (não calibrado)`,
+                        : `${formatTelemetryValue(data.sound_level_dbfs)} dBFS (não calibrado)`,
                 "Resistência do gás": formatTelemetryValue(data.gas_resistance_kohm, "kΩ"),
                 "Magnetómetro X": formatTelemetryValue(data.mag_x),
                 "Magnetómetro Y": formatTelemetryValue(data.mag_y),
@@ -2604,6 +2624,11 @@ function selectCansat(id) {
                     obj.cansat_id = 1;
                 }
 
+                if (obj.altura === undefined || obj.altura === null) {
+                    obj.altura = obj.altitude;
+                }
+                delete obj.altitude;
+
                 // Normalize boolean-ish
                 if (obj.paraquedas === 1 || obj.paraquedas === '1' || obj.paraquedas === 'true') {
                     obj.paraquedas = true;
@@ -2840,7 +2865,7 @@ function selectCansat(id) {
                 "cansat_id",
                 "sequence",
                 "mission_time_ms",
-                "altitude",
+                "altura",
                 "velocidade",
                 "aceleracao",
                 "forca_g",
@@ -2878,7 +2903,7 @@ function selectCansat(id) {
 
             const decimalCsvHeaders = new Set([
                 "tempo",
-                "altitude",
+                "altura",
                 "velocidade",
                 "aceleracao",
                 "forca_g",
