@@ -20,19 +20,19 @@ exigida por cada módulo antes de ligares a alimentação.
 | HMC5883L | SCL | GPIO7 | I²C partilhado, 100 kHz |
 | Gravity SEN0465 (O₂) | SDA | GPIO6 | I²C partilhado, endereço 0x74 |
 | Gravity SEN0465 (O₂) | SCL | GPIO7 | I²C partilhado, 100 kHz |
-| GUVA-S12SD (UV) | AOUT | GPIO0 | Saída analógica |
-| MAX4466 | OUT | GPIO1 | Saída analógica |
+| GUVA-S12SD (UV) | AOUT | GPIO2 | Saída analógica |
+| MAX4466 | OUT | GPIO0 | Saída analógica; mesmo pino do sketch de teste |
 | Buzzer ativo | S / SIG | GPIO3 | Saída digital; apito periódico |
 | Buzzer ativo | VCC | 3,3 V | Confirmar que o módulo é compatível com 3,3 V |
-| HuskyLens | TX | GPIO4 (RX do ESP32) | UART0, 9600 baud, 8N1 |
-| HuskyLens | RX | GPIO5 (TX do ESP32) | UART0, 9600 baud, 8N1 |
+| HuskyLens | TX | GPIO4 (RX do ESP32) | UART1, 9600 baud, 8N1 |
+| HuskyLens | RX | GPIO5 (TX do ESP32) | UART1, 9600 baud, 8N1 |
 
 ## Rádio APC220
 
 | Pino do APC220 ligado ao CanSat | ESP32-C6 | Interface / notas |
 |---|---|---|
-| TXD | GPIO17 (RX do ESP32) | UART1, 9600 baud, 8N1 |
-| RXD | GPIO16 (TX do ESP32) | UART1, 9600 baud, 8N1 |
+| TXD | GPIO17 (RX do ESP32) | UART0, 9600 baud, 8N1 |
+| RXD | GPIO16 (TX do ESP32) | UART0, 9600 baud, 8N1 |
 
 ## Alimentação e cuidados
 
@@ -48,11 +48,14 @@ exigida por cada módulo antes de ligares a alimentação.
   endereços I²C duplicados e que as resistências pull-up do barramento são
   compatíveis com 3,3 V.
 - As ligações UART são cruzadas: TX de um dispositivo vai ao RX do outro.
-- O MAX4466 usa GPIO1 e o UV usa GPIO0 para evitar a colisão de pinos.
+- Ativa **USB CDC On Boot** na placa ESP32-C6. A USB CDC mantém `Serial` na
+  ligação USB enquanto a UART0 fica dedicada ao APC220.
+- O MAX4466 usa GPIO0, tal como o sketch de teste; o UV usa GPIO2 para evitar
+  conflito entre as entradas analógicas.
 
 ## Configuração da HuskyLens
 
 Configura o protocolo da HuskyLens para **Serial 9600**. No ecrã da câmera,
 seleciona **Object Classification** para corresponder ao firmware. Para testar
 a câmera isoladamente, usa o sketch
-[`HuskyLens_Test.ino`](Sensores/CanSat/HuskyLens_Test/HuskyLens_Test.ino).
+[`HuskyLens_Test.ino`](Sensores/HuskyLens_Test/HuskyLens_Test.ino).

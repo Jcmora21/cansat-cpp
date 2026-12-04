@@ -8,7 +8,7 @@ Este repositório contém uma Ground Station para telemetria de **um ou vários 
 - Protocolo CANSAT-TLM v1, CRC32 para emissores simples e AES-GCM no firmware novo, com validação e estado de ligação.
 - Compatibilidade com um CanSat ou vários. O simulador incluído gera cinco CanSats; a GS não exige que todos estejam ativos.
 - Gravação automática em CSV, incluindo `cansat_id`, em `dados_voo/`; termina 30 segundos depois de todos os CanSats detetados reportarem aterragem (`SOLO` e altura até 0,1 m).
-- Integração HuskyLens: envia o ID do maior objeto reconhecido e permite associar descrições no dicionário da Ground Station.
+- Integração HuskyLens: envia um ID positivo devolvido pela câmera e permite associar descrições no dicionário da Ground Station.
 - Os CSV usam `;` como separador e codificação UTF-8 com BOM para abrir as colunas corretamente no Excel com configuração regional portuguesa. A telemetria enviada pelo CanSat continua no protocolo JSON CANSAT-TLM.
 - Depois de a gravação automática terminar, a receção e a visualização da telemetria continuam. Em modo LIVE, **Exportar CSV** descarrega o ficheiro completo da sessão, sem o limite do histórico visual.
 - Botão **Pausar captura**: deixa de atualizar gráficos e CSV, mas continua a receber, validar e confirmar os pacotes com ACK. Os pacotes recebidos durante a pausa são descartados.

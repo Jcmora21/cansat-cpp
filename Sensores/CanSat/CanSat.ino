@@ -20,6 +20,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#if !ARDUINO_USB_CDC_ON_BOOT
+#error "Enable USB CDC On Boot; UART0 is reserved for APC220 and Serial must use USB CDC."
+#endif
+
 #if __has_include("CanSatSecrets.h")
 #include "CanSatSecrets.h"
 #else
@@ -29,8 +33,8 @@
 constexpr uint8_t CANSAT_ID = 1;
 constexpr uint8_t SDA_PIN = 6;
 constexpr uint8_t SCL_PIN = 7;
-constexpr uint8_t UV_PIN = 0;
-constexpr uint8_t MIC_PIN = 1;
+constexpr uint8_t UV_PIN = 2;
+constexpr uint8_t MIC_PIN = 0;
 constexpr uint8_t BUZZER_PIN = 3;
 constexpr uint8_t HUSKYLENS_RX_PIN = 4;
 constexpr uint8_t HUSKYLENS_TX_PIN = 5;
@@ -51,7 +55,7 @@ constexpr uint32_t TELEMETRY_PREPARE_LEAD_MS = 10;
 constexpr uint32_t APC220_BAUD_RATE = 9600;
 constexpr uint32_t APC220_INTERVAL_MS = TELEMETRY_INTERVAL_MS;
 constexpr uint32_t HUSKYLENS_BAUD_RATE = 9600;
-constexpr uint32_t HUSKYLENS_INTERVAL_MS = 200;
+constexpr uint32_t HUSKYLENS_INTERVAL_MS = 300;
 constexpr uint32_t HUSKYLENS_TIMEOUT_MS = 100;
 constexpr uint32_t AUXILIARY_SENSOR_INTERVAL_MS = 200;
 constexpr uint32_t BUZZER_INTERVAL_MS = 1000;
@@ -343,16 +347,17 @@ void initializeSensors() {
     oxygenSensor.changeAcquireMode(oxygenSensor.INITIATIVE);
   }
 
-  Serial0.begin(HUSKYLENS_BAUD_RATE, SERIAL_8N1, HUSKYLENS_RX_PIN,
+  Serial1.begin(HUSKYLENS_BAUD_RATE, SERIAL_8N1, HUSKYLENS_RX_PIN,
                 HUSKYLENS_TX_PIN);
   huskylens.setTimeOutDuration(HUSKYLENS_TIMEOUT_MS);
-  huskylensAvailable = huskylens.begin(Serial0);
-  if (huskylensAvailable) {
-    huskylensAvailable =
-        huskylens.writeAlgorithm(ALGORITHM_OBJECT_CLASSIFICATION);
+  huskylensAvailable = huskylens.begin(Serial1);
+  if (huskylensAvailable &&
+      !huskylens.writeAlgorithm(ALGORITHM_OBJECT_CLASSIFICATION)) {
+    Serial.println(
+        "[HuskyLens] Aviso: sem confirmacao do algoritmo; a testar deteccoes.");
   }
   Serial.println(huskylensAvailable
-                     ? "[HuskyLens] Object Classification pronto."
+                     ? "[HuskyLens] UART1 pronta; Object Classification configurado."
                      : "[HuskyLens] Indisponivel; verificar ligacoes e algoritmo.");
 
   analogReadResolution(12);
@@ -361,14 +366,15 @@ void initializeSensors() {
   updateSensorStatus();
 }
 
-// Guarda um ID válido e prefere a caixa de maior área; -1 significa sem deteção.
+// Lê os resultados como no sketch de teste; -1 significa sem ID treinado visível.
 void readHuskyLens(TelemetrySample &sample) {
   sample.huskylensId = -1;
   if (!huskylensAvailable) {
-    huskylensAvailable = huskylens.begin(Serial0);
-    if (huskylensAvailable) {
-      huskylensAvailable =
-          huskylens.writeAlgorithm(ALGORITHM_OBJECT_CLASSIFICATION);
+    huskylensAvailable = huskylens.begin(Serial1);
+    if (huskylensAvailable &&
+        !huskylens.writeAlgorithm(ALGORITHM_OBJECT_CLASSIFICATION)) {
+      Serial.println(
+          "[HuskyLens] Aviso: algoritmo sem confirmacao apos reconexao.");
     }
   }
   if (!huskylensAvailable || !huskylens.request()) {
@@ -376,16 +382,10 @@ void readHuskyLens(TelemetrySample &sample) {
     return;
   }
 
-  int32_t largestBlockArea = 0;
-  const int16_t resultCount = huskylens.available();
-  for (int16_t index = 0; index < resultCount; ++index) {
+  huskylensAvailable = true;
+  while (huskylens.available()) {
     const HUSKYLENSResult result = huskylens.read();
-    if (result.command != COMMAND_RETURN_BLOCK || result.ID <= 0) continue;
-
-    const int32_t blockArea =
-        static_cast<int32_t>(result.width) * result.height;
-    if (sample.huskylensId <= 0 || blockArea > largestBlockArea) {
-      largestBlockArea = blockArea;
+    if (result.ID > 0 && sample.huskylensId <= 0) {
       sample.huskylensId = result.ID;
     }
   }
@@ -536,7 +536,7 @@ void sendEncryptedTelemetry(const uint8_t *plaintext, size_t plaintextLength,
            plaintextLength);
     memcpy(frame + APC220_HEADER_SIZE + sizeof(nonce) + plaintextLength, tag,
            sizeof(tag));
-    Serial1.write(frame, sizeof(frame));
+    Serial0.write(frame, sizeof(frame));
     return;
   }
 
@@ -649,7 +649,7 @@ void setup() {
   pinMode(BUZZER_PIN, OUTPUT);
   digitalWrite(BUZZER_PIN, LOW);
   nextBuzzerTime = millis();
-  Serial1.begin(APC220_BAUD_RATE, SERIAL_8N1, APC220_RX_PIN, APC220_TX_PIN);
+  Serial0.begin(APC220_BAUD_RATE, SERIAL_8N1, APC220_RX_PIN, APC220_TX_PIN);
   if (!initializeEncryption()) {
     Serial.println("{\"type\":\"telemetry_error\",\"error\":\"invalid_aes_key\"}");
     return;

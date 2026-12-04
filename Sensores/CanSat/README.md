@@ -102,15 +102,16 @@ alimentação, consulta [`LIGACOES_CANSAT.md`](../../LIGACOES_CANSAT.md).
 | TSL2561 | I2C | SDA GPIO6, SCL GPIO7, endereço esperado 0x39 |
 | HMC5883L | I2C | SDA GPIO6, SCL GPIO7, endereço 0x1E |
 | Gravity SEN0465 O2 | I2C | SDA GPIO6, SCL GPIO7, endereço 0x74 |
-| GUVA-S12SD UV | Analógico | AOUT GPIO0 |
-| MAX4466 | Analógico | OUT GPIO1 |
+| GUVA-S12SD UV | Analógico | AOUT GPIO2 |
+| MAX4466 | Analógico | OUT GPIO0 |
 | Buzzer ativo | Digital | S GPIO3, VCC 3,3 V, GND comum |
-| HuskyLens | UART0, 9600 baud | Husky TX para ESP RX GPIO4; Husky RX para ESP TX GPIO5 |
-| APC220 | UART1 | ESP TX GPIO16, ESP RX GPIO17 |
+| HuskyLens | UART1, 9600 baud | Husky TX para ESP RX GPIO4; Husky RX para ESP TX GPIO5 |
+| APC220 | UART0, 9600 baud | ESP TX GPIO16, ESP RX GPIO17 |
 
-O GPIO1 foi escolhido para o MAX4466 para resolver a colisão com o UV no
-GPIO0. Confirma esta ligação na placa antes de alimentar o circuito. Os
-sensores I2C partilham o mesmo barramento configurado a 100 kHz.
+O MAX4466 usa o GPIO0, igual ao sketch de teste validado. Para evitar conflito,
+o UV foi movido para o GPIO2. Confirma estas ligações na placa antes de
+alimentar o circuito. Os sensores I2C partilham o mesmo barramento configurado
+a 100 kHz.
 O buzzer ativo emite um apito curto a cada segundo. Usa um módulo compatível
 com lógica de 3,3 V; não ligues diretamente ao GPIO um buzzer que exceda a
 corrente permitida pelo ESP32-C6.
@@ -124,14 +125,14 @@ GPIOs do ESP32-C6. A UART da HuskyLens usa 9600 baud. Mantém **USB CDC On
 Boot** ativado na configuração da placa para a saída USB a 115200 baud.
 
 No ecrã da HuskyLens, seleciona **Object Classification** e aprende os objetos
-com os IDs pretendidos. O firmware também seleciona esse algoritmo ao iniciar.
-Os pedidos UART têm timeout de 100 ms para permitir que a câmera responda a
-9600 baud. A cada pedido, transmite o ID válido reconhecido; se houver vários,
-prefere o bloco de maior área. Também aceita resultados com área zero, desde
-que tenham um ID válido. Sem deteção envia `null` pela USB e `-1` no payload
-binário. Se a câmera estiver desligada ou não responder ao pedido, o firmware
-continua a transmitir os outros sensores e indica `huskylens=missing` em
-`sensor_status`.
+com os IDs pretendidos. O firmware usa a UART1 (Serial1) nos GPIO4/5, como o
+sketch de teste, e tenta selecionar esse algoritmo ao iniciar. Os pedidos UART
+têm timeout de 100 ms e ocorrem a cada 300 ms. A cada pedido, lê todos os
+resultados devolvidos e transmite o primeiro ID positivo, sem filtrar pelo tipo
+de comando nem pelas dimensões do objeto. Sem ID envia `null` pela USB e `-1`
+no payload binário. Se a câmera estiver desligada ou não responder ao pedido,
+o firmware continua a transmitir os outros sensores e indica
+`huskylens=missing` em `sensor_status`.
 
 Na Ground Station, o botão **Dicionário HuskyLens** permite associar um nome
 ou significado a cada ID. O dicionário é guardado no armazenamento local do
@@ -143,9 +144,10 @@ configurações independentes que têm de corresponder.
 ### Teste isolado da HuskyLens
 
 Para testar a câmera sem os outros sensores, abre
-`HuskyLens_Test/HuskyLens_Test.ino` no Arduino IDE, seleciona **ESP32C6 Dev
-Module** e carrega o sketch. Abre o Monitor Serial a 115200 baud. O teste usa
-UART0 a 9600 baud nos GPIO4 (RX) e GPIO5 (TX), tenta selecionar
+`../HuskyLens_Test/HuskyLens_Test.ino` no Arduino IDE, seleciona **ESP32C6 Dev
+Module**, ativa **USB CDC On Boot** e carrega o sketch. Abre o Monitor Serial a
+115200 baud. O teste usa
+UART1 a 9600 baud nos GPIO4 (RX) e GPIO5 (TX), tenta selecionar
 **Object Classification** e imprime o resultado de cada pedido.
 
 - `[OK] Handshake recebido` confirma a comunicação UART.
@@ -209,7 +211,7 @@ ser confirmado em teste.
   900 mV = índice 10, limitado à escala 0–10. É uma estimativa a validar
   contra uma referência UV.
 - `sound_level_dbfs` é relativo à escala ADC e não é dB SPL calibrado.
-- O MAX4466 no GPIO1 recolhe grupos de 500 amostras e envia `sound_adc_sum`,
+- O MAX4466 no GPIO0 recolhe grupos de 500 amostras e envia `sound_adc_sum`,
   `sound_adc_sum_squares` e `sound_sample_count` pela USB e pelo APC220. A GS
   descodifica estes campos, calcula `sound_rms_adc` e, se o RMS for maior que
   zero, `sound_level_dbfs`. Antes do primeiro grupo completo, as três posições

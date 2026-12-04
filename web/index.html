@@ -381,11 +381,6 @@
             <div class="gauge-value" id="valVSI">— m/s</div>
             <div class="gauge-label">Velocímetro</div>
         </div>
-        <div class="gauge-card">
-            <canvas id="gaugeAI" width="200" height="200"></canvas>
-            <div class="gauge-value" id="valAI">P: —°  R: —°</div>
-            <div class="gauge-label">Horizonte Artificial</div>
-        </div>
     </div>
 
     <div class="telemetry-card">
@@ -444,6 +439,7 @@
         let huskyLensDictionaryWarning = '';
         let huskyLensDictionary = loadHuskyLensDictionary();
         let latestSensorWidgetData = {};
+        const sensorWidgetDataByCansat = {};
         const maxClientHistory = 2000;
         let currentState = null;
         let lastPhaseTime = -999; 
@@ -1557,59 +1553,6 @@
             if (el) el.textContent = (vs !== null && !isNaN(vs) ? vs.toFixed(1) : '—') + ' m/s';
         }
 
-        function drawAttitude(pitch, roll) {
-            const canvas = document.getElementById('gaugeAI');
-            const ctx = canvas.getContext('2d');
-            const cx = 100, cy = 100, r = 85;
-            ctx.clearRect(0, 0, 200, 200);
-
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.clip();
-
-            const p = pitch || 0;
-            const ro = roll || 0;
-            ctx.translate(cx, cy);
-            ctx.rotate(-ro * Math.PI / 180);
-            const pitchPx = p * 1.8;
-            ctx.fillStyle = '#0ea5e9';
-            ctx.fillRect(-120, -120 + pitchPx, 240, 120);
-            ctx.fillStyle = '#854d0e';
-            ctx.fillRect(-120, 0 + pitchPx, 240, 120);
-            ctx.beginPath();
-            ctx.moveTo(-120, pitchPx);
-            ctx.lineTo(120, pitchPx);
-            ctx.strokeStyle = '#f8fafc';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-
-            ctx.restore();
-
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.strokeStyle = '#475569';
-            ctx.lineWidth = 3;
-            ctx.stroke();
-
-            ctx.strokeStyle = '#fbbf24';
-            ctx.lineWidth = 3;
-            ctx.beginPath();
-            ctx.moveTo(cx - 40, cy);
-            ctx.lineTo(cx - 10, cy);
-            ctx.moveTo(cx + 10, cy);
-            ctx.lineTo(cx + 40, cy);
-            ctx.moveTo(cx, cy);
-            ctx.lineTo(cx, cy + 12);
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.arc(cx, cy, 5, 0, Math.PI * 2);
-            ctx.stroke();
-
-            const el = document.getElementById('valAI');
-            if (el) el.textContent = `P: ${(pitch||0).toFixed(0)}°  R: ${(roll||0).toFixed(0)}°`;
-        }
-
         function updateGauges(data) {
             const cansatKey = String(data.cansat_id ?? 1);
             const altura = data.altura !== undefined && data.altura !== null
@@ -1628,12 +1571,8 @@
                 const dt = tempo - previousTempo;
                 if (dt > 0.05) vs = (altura - previousAlt) / dt;
             }
-            const pitch = data.pitch !== undefined ? parseFloat(data.pitch) : 0;
-            const roll = data.roll !== undefined ? parseFloat(data.roll) : 0;
-
             drawAltimeter(altura);
             drawVSI(vs);
-            drawAttitude(pitch, roll);
         }
 
         // ========== Core packet handler (shared by live + replay) ==========
@@ -1725,9 +1664,15 @@ const SENSOR_WIDGETS = [
 ];
 
 function updateSensorWidget(data = {}) {
+    if (data.cansat_id !== undefined && data.cansat_id !== null) {
+        sensorWidgetDataByCansat[data.cansat_id] = data;
+        if (selectedCansat !== null && data.cansat_id !== selectedCansat) return;
+    }
+
     latestSensorWidgetData = data;
     const grid = document.getElementById('sensorGrid');
     if (!grid) return;
+    const cansatOffline = data.cansat_status === 'OFFLINE';
 
     const reportedStates = {};
     if (typeof data.sensor_status === 'string') {
@@ -1762,6 +1707,10 @@ function updateSensorWidget(data = {}) {
         } else if (validReadings < sensor.readings.length || reported === undefined) {
             level = 'yellow';
             state = 'Parcial / por confirmar';
+        }
+        if (cansatOffline) {
+            level = 'red';
+            state = 'CanSat offline';
         }
 
         const readingsHtml = sensor.readings.map(reading => {
@@ -1882,6 +1831,9 @@ function selectGeneral() {
     selectedCansat = null;
     viewMode = 'general';
     document.getElementById('selectedCansat').textContent = '🌐 Modo Geral';
+    if (latestCansatId !== null && sensorWidgetDataByCansat[latestCansatId]) {
+        updateSensorWidget(sensorWidgetDataByCansat[latestCansatId]);
+    }
     rebuildChartsForGeneral();
     console.log("Modo Geral selecionado");
 }
@@ -2081,6 +2033,9 @@ function selectCansat(id) {
     viewMode = 'cansat';
     document.getElementById('selectedCansat').textContent = `🛰️ CanSat ${id} selecionado`;
     updateP0Target();
+    if (sensorWidgetDataByCansat[id]) {
+        updateSensorWidget(sensorWidgetDataByCansat[id]);
+    }
     rebuildChartsForSelectedCansat();
     console.log("CanSat selecionado:", selectedCansat);
 }
@@ -2300,9 +2255,9 @@ function selectCansat(id) {
                         ? "Indisponível"
                         : `${formatTelemetryValue(data.sound_level_dbfs)} dBFS (não calibrado)`,
                 "Resistência do gás": formatTelemetryValue(data.gas_resistance_kohm, "kΩ"),
-                "Magnetómetro X": formatTelemetryValue(data.mag_x),
-                "Magnetómetro Y": formatTelemetryValue(data.mag_y),
-                "Magnetómetro Z": formatTelemetryValue(data.mag_z),
+                "Campo magnético X": formatTelemetryValue(data.mag_x, "µT"),
+                "Campo magnético Y": formatTelemetryValue(data.mag_y, "µT"),
+                "Campo magnético Z": formatTelemetryValue(data.mag_z, "µT"),
                 "Rumo magnético": formatTelemetryValue(data.heading, "°"),
                 "HuskyLens": formatHuskyLensId(data.huskylens_id),
                 "Paraquedas": data.paraquedas === undefined
@@ -2310,15 +2265,6 @@ function selectCansat(id) {
                     : data.paraquedas === null
                         ? "Indisponível"
                         : data.paraquedas ? "ABERTO" : "FECHADO",
-                "Accel X": formatTelemetryValue(data.acc_x, "g"),
-                "Accel Y": formatTelemetryValue(data.acc_y, "g"),
-                "Accel Z": formatTelemetryValue(data.acc_z, "g"),
-                "Gyro X": formatTelemetryValue(data.gyro_x, "°/s"),
-                "Gyro Y": formatTelemetryValue(data.gyro_y, "°/s"),
-                "Gyro Z": formatTelemetryValue(data.gyro_z, "°/s"),
-                "Pitch": formatTelemetryValue(data.pitch, "°"),
-                "Roll": formatTelemetryValue(data.roll, "°"),
-                "Yaw": formatTelemetryValue(data.yaw, "°"),
                 "RSSI LoRa": formatTelemetryValue(data.rssi, "dBm"),
                 "SNR LoRa": formatTelemetryValue(data.snr, "dB")
             };
@@ -2473,6 +2419,14 @@ function selectCansat(id) {
                             message.lost_packets ?? cansatOverview[id].lost;
 
                         updatePacketCounters(id, message.packet_counts);
+
+                        const sensorData = sensorWidgetDataByCansat[id];
+                        if (sensorData) {
+                            updateSensorWidget({
+                                ...sensorData,
+                                cansat_status: message.status
+                            });
+                        }
 
                         renderCansatOverview();
                     }
@@ -2876,15 +2830,6 @@ function selectCansat(id) {
                 "tvoc",
                 "uv",
                 "lux",
-                "acc_x",
-                "acc_y",
-                "acc_z",
-                "gyro_x",
-                "gyro_y",
-                "gyro_z",
-                "pitch",
-                "roll",
-                "yaw",
                 "gas_resistance_kohm",
                 "oxygen_percent",
                 "sound_rms_adc",
@@ -2914,15 +2859,6 @@ function selectCansat(id) {
                 "tvoc",
                 "uv",
                 "lux",
-                "acc_x",
-                "acc_y",
-                "acc_z",
-                "gyro_x",
-                "gyro_y",
-                "gyro_z",
-                "pitch",
-                "roll",
-                "yaw",
                 "gas_resistance_kohm",
                 "oxygen_percent",
                 "sound_rms_adc",
@@ -3180,7 +3116,6 @@ function selectCansat(id) {
             drawWindRose(null, null);
             drawAltimeter(null);
             drawVSI(null);
-            drawAttitude(0, 0);
             updateHabitability({});
             updateSensorWidget({});
 
@@ -3193,7 +3128,6 @@ function selectCansat(id) {
         drawWindRose(null, null);
         drawAltimeter(null);
         drawVSI(null);
-        drawAttitude(0, 0);
         updateHabitability({});
         updateSensorWidget({});
     </script>
