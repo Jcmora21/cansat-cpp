@@ -61,6 +61,8 @@ CSV_DECIMAL_COLUMNS = {
     "uv",
     "uv_millivolts",
     "lux",
+    "visible_light_counts",
+    "infrared_light_counts",
     "acc_x",
     "acc_y",
     "acc_z",
@@ -90,6 +92,7 @@ AES_KEY_PATH = os.path.join(
 )
 APC220_BINARY_TELEMETRY = struct.Struct("<IB12fIQHh")
 APC220_BINARY_TELEMETRY_V1 = struct.Struct("<IB12fIQH")
+APC220_BINARY_TELEMETRY_V3 = struct.Struct("<IB14fIQHh")
 aes_telemetry_key = None
 aes_key_checked = False
 aes_key_error_logged = False
@@ -111,6 +114,8 @@ csv_headers = [
     "uv",
     "uv_millivolts",
     "lux",
+    "visible_light_counts",
+    "infrared_light_counts",
     "paraquedas",
     "acc_x",
     "acc_y",
@@ -409,8 +414,13 @@ def decrypt_encrypted_telemetry(envelope):
     is_binary_packet = packet_type in (
         "encrypted_telemetry_binary",
         "encrypted_telemetry_binary_v2",
+        "encrypted_telemetry_binary_v3",
     )
-    has_huskylens_payload = packet_type == "encrypted_telemetry_binary_v2"
+    has_tsl_channels = packet_type == "encrypted_telemetry_binary_v3"
+    has_huskylens_payload = packet_type in (
+        "encrypted_telemetry_binary_v2",
+        "encrypted_telemetry_binary_v3",
+    )
     if (
         envelope.get("protocol") != "CANSAT-TLM-ENC"
         or envelope.get("version") != 1
@@ -418,6 +428,7 @@ def decrypt_encrypted_telemetry(envelope):
             "encrypted_telemetry",
             "encrypted_telemetry_binary",
             "encrypted_telemetry_binary_v2",
+            "encrypted_telemetry_binary_v3",
         )
         or type(envelope.get("cansat_id")) is not int
         or envelope["cansat_id"] < 0
@@ -458,7 +469,9 @@ def decrypt_encrypted_telemetry(envelope):
 
     if is_binary_packet:
         binary_layout = (
-            APC220_BINARY_TELEMETRY
+            APC220_BINARY_TELEMETRY_V3
+            if has_tsl_channels
+            else APC220_BINARY_TELEMETRY
             if has_huskylens_payload
             else APC220_BINARY_TELEMETRY_V1
         )
@@ -470,9 +483,13 @@ def decrypt_encrypted_telemetry(envelope):
 
         values = binary_layout.unpack(plaintext)
         mission_time_ms, sensor_status_mask = values[:2]
-        measurements = values[2:14]
-        sound_adc_sum, sound_adc_sum_squares, sound_sample_count = values[14:17]
-        huskylens_id = values[17] if has_huskylens_payload else -1
+        measurement_count = 14 if has_tsl_channels else 12
+        measurements = values[2:2 + measurement_count]
+        stats_offset = 2 + measurement_count
+        sound_adc_sum, sound_adc_sum_squares, sound_sample_count = values[
+            stats_offset:stats_offset + 3
+        ]
+        huskylens_id = values[stats_offset + 3] if has_huskylens_payload else -1
         status_mask_limit = 0xFF if has_huskylens_payload else 0x7F
         if sensor_status_mask & ~status_mask_limit:
             if not aes_key_error_logged:
@@ -536,18 +553,37 @@ def decrypt_encrypted_telemetry(envelope):
             for name, value in zip(sensor_names, sensor_status_values)
         )
         compact_data_fields = (
-            "temperature",
-            "humidity",
-            "pressure",
-            "gas_resistance_kohm",
-            "eco2",
-            "tvoc",
-            "lux",
-            "uv_millivolts",
-            "oxygen_percent",
-            "mag_x",
-            "mag_y",
-            "mag_z",
+            (
+                "temperature",
+                "humidity",
+                "pressure",
+                "gas_resistance_kohm",
+                "eco2",
+                "tvoc",
+                "lux",
+                "visible_light_counts",
+                "infrared_light_counts",
+                "uv_millivolts",
+                "oxygen_percent",
+                "mag_x",
+                "mag_y",
+                "mag_z",
+            )
+            if has_tsl_channels
+            else (
+                "temperature",
+                "humidity",
+                "pressure",
+                "gas_resistance_kohm",
+                "eco2",
+                "tvoc",
+                "lux",
+                "uv_millivolts",
+                "oxygen_percent",
+                "mag_x",
+                "mag_y",
+                "mag_z",
+            )
         )
         data = {"sensor_status": sensor_status}
         for field, value in zip(compact_data_fields, measurements):
@@ -586,7 +622,7 @@ def decrypt_encrypted_telemetry(envelope):
 
     if (
         not isinstance(packet, list)
-        or len(packet) not in (17, 18)
+        or len(packet) not in (17, 18, 20)
         or type(packet[0]) is not int
         or not 0 <= packet[0] <= 2**63 - 1
         or not isinstance(packet[1], str)
@@ -626,6 +662,23 @@ def decrypt_encrypted_telemetry(envelope):
             print("[AES-GCM] Pacote descartado: ID HuskyLens inválido.")
             aes_key_error_logged = True
         return None
+    if len(packet) == 20:
+        if packet[17] is not None and (
+            type(packet[17]) is not int
+            or not 1 <= packet[17] <= 32767
+        ):
+            if not aes_key_error_logged:
+                print("[AES-GCM] Pacote descartado: ID HuskyLens inválido.")
+                aes_key_error_logged = True
+            return None
+        if any(
+            value is not None and not is_finite_number(value)
+            for value in packet[18:20]
+        ):
+            if not aes_key_error_logged:
+                print("[AES-GCM] Pacote descartado: canais de luz TSL2561 inválidos.")
+                aes_key_error_logged = True
+            return None
 
     compact_data_fields = (
         "temperature",
@@ -652,6 +705,10 @@ def decrypt_encrypted_telemetry(envelope):
             data[field] = value
     if len(packet) == 18:
         data["huskylens_id"] = packet[17]
+    if len(packet) == 20:
+        data["huskylens_id"] = packet[17]
+        data["visible_light_counts"] = packet[18]
+        data["infrared_light_counts"] = packet[19]
 
     packet = {
         "protocol": "CANSAT-TLM",
@@ -1164,6 +1221,7 @@ def transport_receiver(transport_factory=UDPTransport):
             "encrypted_telemetry",
             "encrypted_telemetry_binary",
             "encrypted_telemetry_binary_v2",
+            "encrypted_telemetry_binary_v3",
         )
         if is_encrypted_packet:
             packet = decrypt_encrypted_telemetry(packet)
@@ -1281,6 +1339,8 @@ def transport_receiver(transport_factory=UDPTransport):
                 "uv": data_block.get("uv"),
                 "uv_millivolts": data_block.get("uv_millivolts"),
                 "lux": data_block.get("lux"),
+                "visible_light_counts": data_block.get("visible_light_counts"),
+                "infrared_light_counts": data_block.get("infrared_light_counts"),
                 "acc_x": data_block.get("acc_x"),
                 "acc_y": data_block.get("acc_y"),
                 "acc_z": data_block.get("acc_z"),
@@ -1481,7 +1541,8 @@ async def broadcast(message):
 # --- WEBSOCKET SERVER ---
 async def ws_handler(websocket):
     """Serve um cliente WebSocket, envia o histórico e processa ações do painel."""
-    global capture_enabled, discarded_while_paused, flight_history, latest_packet
+    global capture_enabled, csv_file, csv_logging_enabled, csv_writer
+    global discarded_while_paused, flight_history, latest_packet
     CONNECTED_CLIENTS.add(websocket)
     try:
         with capture_state_lock:
@@ -1509,7 +1570,16 @@ async def ws_handler(websocket):
                 with capture_state_lock:
                     flight_history = []
                     latest_packet = None
-                    print("🗑️ [Server] Histórico de voo limpo a pedido do cliente.")
+                    discarded_while_paused = 0
+                    csv_file.close()
+                    csv_file, csv_writer = init_csv(csv_filename)
+                    csv_logging_enabled = True
+                with cansats_lock:
+                    cansats.clear()
+                    sea_level_pressure_by_cansat.clear()
+                print("🗑️ [Server] Dados da sessão limpos a pedido do cliente.")
+                await broadcast(json.dumps({"type": "dashboard_cleared"}))
+                await broadcast(json.dumps(receiving_state_event()))
             elif data.get("action") == "set_capture":
                 enabled = data.get("enabled")
                 if type(enabled) is not bool:

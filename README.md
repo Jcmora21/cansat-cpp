@@ -16,6 +16,7 @@ Este repositório contém uma Ground Station para telemetria de **um ou vários 
 - Os eixos verticais dos gráficos ajustam-se aos dados visíveis, com margem de 20% abaixo do mínimo e acima do máximo.
 - O gráfico de altura permite calcular e mostrar regressões lineares entre dois tempos de missão escolhidos pelo utilizador.
 - Exportação do CSV completo em modo LIVE, CSV/ZIP em modo replay e gráficos PNG; modo replay a partir de CSV.
+- **Limpar Dados** apaga o estado e os históricos da sessão na GS e reinicia o CSV automático ativo. Se escolher descarregar, o CSV é exportado antes da limpeza; o dicionário HuskyLens é preservado.
 - Transporte UDP e variante serial para APC220. A página web está separada do código do servidor em `web/index.html`.
 
 ## Campos do pacote de telemetria
@@ -58,6 +59,8 @@ os atuais incluem O₂, som, resistência do gás e magnetómetro.
 | `data.uv` | Índice ultravioleta. | Número finito | `3.7` |
 | `data.uv_millivolts` | Tensão média medida no sensor UV; a GS converte para índice 0–10. | Número finito; opcional | `280.0` |
 | `data.lux` | Iluminância. O simulador expressa em lux. | Número finito | `43800` |
+| `data.visible_light_counts` | Canal visível aproximado do TSL2561 (`broadband - infrared`), em contagens ADC; não é lux. | Número finito; opcional | `1200` |
+| `data.infrared_light_counts` | Canal infravermelho bruto do TSL2561, em contagens ADC. | Número finito; opcional | `350` |
 | `data.acc_x` | Aceleração no eixo X do acelerómetro. | Número finito | `0.02` |
 | `data.acc_y` | Aceleração no eixo Y do acelerómetro. | Número finito | `-0.01` |
 | `data.acc_z` | Aceleração no eixo Z do acelerómetro. | Número finito | `2.4` |
@@ -243,9 +246,10 @@ python3 groundstation_serial.py --port /dev/ttyUSB0 --apc220-binary
 ```
 
 Pela USB direta, a GS recebe linhas JSON a 115200 baud. Pelo APC220, o
-firmware com HuskyLens transmite frames binários AES-GCM de 101 bytes a
-9600 baud e 5 Hz; a opção `--apc220-binary` sincroniza e descodifica esses
-frames, mantendo compatibilidade com os frames anteriores de 99 bytes. O rádio e o
+firmware com HuskyLens e canais TSL2561 transmite frames binários AES-GCM de
+109 bytes a 9600 baud e 5 Hz; a opção `--apc220-binary` sincroniza e
+descodifica esses frames, mantendo compatibilidade com os formatos anteriores
+de 99 e 101 bytes. O rádio e o
 adaptador USB-UART têm de estar configurados para parâmetros compatíveis.
 Não inicies simultaneamente a variante UDP e a serial, pois ambas usam as
 mesmas portas Web e WebSocket.
@@ -254,6 +258,7 @@ mesmas portas Web e WebSocket.
 
 - **Pausar captura** interrompe os gráficos e a gravação CSV. A GS continua a receber e a enviar ACKs, mas não guarda os pacotes recebidos enquanto está pausada. **Retomar captura** reativa a gravação.
 - Em modo LIVE, a gravação automática termina 30 segundos depois de todos os CanSats detetados reportarem estado `SOLO` e altura igual ou inferior a 0,1 m. A GS continua a receber e a mostrar telemetria; **Exportar CSV** descarrega o ficheiro completo gravado na sessão.
+- **Limpar Dados** limpa a visualização, os históricos e contadores em memória, repõe a referência P0 e reinicia o CSV da sessão. O botão permite descarregar esse CSV antes de o reiniciar; o dicionário HuskyLens não é apagado. A limpeza é sincronizada com os outros painéis ligados à GS.
 - Os ficheiros da sessão são criados em `dados_voo/` com nomes como `voo_cansat_AAAA-MM-DD_HH-MM-SS.csv`. Cada linha inclui `cansat_id`; os ficheiros antigos sem essa coluna continuam a poder ser carregados no replay.
 - Os CSV novos usam `;` como separador para compatibilidade com o Excel em português; o Replay continua a aceitar CSVs antigos separados por vírgula.
 - Prime `Ctrl+C` no terminal do simulador para o parar e, depois, no terminal da GS.

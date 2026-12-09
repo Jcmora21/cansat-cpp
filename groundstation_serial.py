@@ -11,6 +11,7 @@ from groundstation import main
 APC220_FRAME_MAGIC = b"\xC3\x5A"
 APC220_FRAME_V1_SIZE = 4 + 12 + 67 + 16
 APC220_FRAME_V2_SIZE = 4 + 12 + 69 + 16
+APC220_FRAME_V3_SIZE = 4 + 12 + 77 + 16
 
 
 class SerialTransport:
@@ -60,6 +61,7 @@ class APC220BinaryTransport(SerialTransport):
                 frame_size = {
                     1: APC220_FRAME_V1_SIZE,
                     2: APC220_FRAME_V2_SIZE,
+                    3: APC220_FRAME_V3_SIZE,
                 }.get(frame_version)
                 if frame_size is None:
                     del self.buffer[0]
@@ -76,7 +78,11 @@ class APC220BinaryTransport(SerialTransport):
 
                 nonce_start = 4
                 ciphertext_start = nonce_start + 12
-                ciphertext_size = 69 if frame_version == 2 else 67
+                ciphertext_size = {
+                    1: 67,
+                    2: 69,
+                    3: 77,
+                }[frame_version]
                 tag_start = ciphertext_start + ciphertext_size
                 envelope = {
                     "protocol": "CANSAT-TLM-ENC",
@@ -84,6 +90,8 @@ class APC220BinaryTransport(SerialTransport):
                     "type": (
                         "encrypted_telemetry_binary_v2"
                         if frame_version == 2
+                        else "encrypted_telemetry_binary_v3"
+                        if frame_version == 3
                         else "encrypted_telemetry_binary"
                     ),
                     "cansat_id": frame[3],

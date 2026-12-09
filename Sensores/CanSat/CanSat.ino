@@ -67,7 +67,7 @@ constexpr size_t AES_KEY_SIZE = 32;
 constexpr size_t AES_GCM_NONCE_SIZE = 12;
 constexpr size_t AES_GCM_TAG_SIZE = 16;
 constexpr size_t APC220_HEADER_SIZE = 4;
-constexpr size_t APC220_BINARY_PAYLOAD_SIZE = 69;
+constexpr size_t APC220_BINARY_PAYLOAD_SIZE = 77;
 constexpr size_t APC220_FRAME_SIZE =
     APC220_HEADER_SIZE + AES_GCM_NONCE_SIZE + APC220_BINARY_PAYLOAD_SIZE +
     AES_GCM_TAG_SIZE;
@@ -135,6 +135,8 @@ struct TelemetrySample {
   float eco2 = NAN;
   float tvoc = NAN;
   float lux = NAN;
+  float visibleLightCounts = NAN;
+  float infraredLightCounts = NAN;
   float uvMillivolts = NAN;
   float oxygenPercent = NAN;
   uint32_t soundAdcSum = 0;
@@ -218,7 +220,7 @@ void appendFloat32(uint8_t *output, size_t &offset, float value) {
   appendLittleEndian(output, offset, bits, sizeof(bits));
 }
 
-// Serializa as leituras medidas em 69 bytes, sem nomes de campos nem Base64.
+// Serializa as leituras medidas em 77 bytes, sem nomes de campos nem Base64.
 size_t encodeApc220Telemetry(const TelemetrySample &sample, uint32_t now,
                              uint8_t *output) {
   size_t offset = 0;
@@ -238,7 +240,8 @@ size_t encodeApc220Telemetry(const TelemetrySample &sample, uint32_t now,
   const float measurements[] = {
       sample.temperature,       sample.humidity, sample.pressure,
       sample.gasResistanceKohm, sample.eco2,     sample.tvoc,
-      sample.lux,               sample.uvMillivolts,
+      sample.lux,               sample.visibleLightCounts,
+      sample.infraredLightCounts, sample.uvMillivolts,
       sample.oxygenPercent,     sample.magX,     sample.magY,
       sample.magZ,
   };
@@ -420,22 +423,27 @@ void readSgp30(TelemetrySample &sample, uint32_t now) {
   if (now - previousSgp30Time < SGP30_INTERVAL_MS) return;
   previousSgp30Time = now;
 
+// Variáveis a ler no SGP30
   sgpAvailable = sgp.IAQmeasure();
   if (sgpAvailable) {
-    sample.eco2 = sgp.eCO2;
+    sample.eco2 = sgp.eCO2; // Valor estimado de CO2
     sample.tvoc = sgp.TVOC;
   }
 }
 
-// Atualiza a disponibilidade e lê a iluminância do TSL2561.
+// Lê os canais visível/infravermelho e calcula lux a partir da mesma amostra.
 void readTsl2561(TelemetrySample &sample) {
-  sensors_event_t event;
-  tslAvailable = tsl.getEvent(&event);
-  if (tslAvailable && isfinite(event.light) && event.light >= 0.0f) {
-    sample.lux = event.light;
-  } else {
-    tslAvailable = false;
-  }
+  uint16_t broadband = 0;
+  uint16_t infrared = 0;
+  tsl.getLuminosity(&broadband, &infrared);
+
+  sample.visibleLightCounts =
+      broadband > infrared ? broadband - infrared : 0;
+  sample.infraredLightCounts = infrared;
+
+  const uint32_t lux = tsl.calculateLux(broadband, infrared);
+  tslAvailable = lux < 65536;
+  if (tslAvailable) sample.lux = static_cast<float>(lux);
 }
 
 // Lê os três eixos magnéticos; a GS calcula o rumo a partir deles.
@@ -529,7 +537,7 @@ void sendEncryptedTelemetry(const uint8_t *plaintext, size_t plaintextLength,
     uint8_t frame[APC220_FRAME_SIZE];
     frame[0] = 0xC3;
     frame[1] = 0x5A;
-    frame[2] = 2;
+    frame[2] = 3;
     frame[3] = CANSAT_ID;
     memcpy(frame + APC220_HEADER_SIZE, nonce, sizeof(nonce));
     memcpy(frame + APC220_HEADER_SIZE + sizeof(nonce), encryptedTelemetry,
@@ -586,7 +594,7 @@ void sendTelemetry(const TelemetrySample &sample, const char *statusText,
   telemetryPacket.clear();
   // Ordem fixa: tempo, estado dos sensores, temperatura, humidade, pressão,
   // resistência do gás, eCO2, TVOC, lux, tensão UV, O2, mag X/Y/Z,
-  // soma ADC, soma dos quadrados ADC e quantidade de amostras do microfone.
+  // estatísticas do microfone, ID HuskyLens e canais visível/IR.
   JsonArray packet = telemetryPacket.to<JsonArray>();
   packet.add(now);
   packet.add(statusText);
@@ -616,6 +624,8 @@ void sendTelemetry(const TelemetrySample &sample, const char *statusText,
   } else {
     packet.add(nullptr);
   }
+  addNullable(packet, sample.visibleLightCounts);
+  addNullable(packet, sample.infraredLightCounts);
 
   const size_t expectedJsonLength = measureJson(packet);
   const size_t jsonLength =

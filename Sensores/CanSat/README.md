@@ -35,34 +35,37 @@ chave AES.
 
 ## Formato compacto da telemetria
 
-O conteúdo cifrado pela USB é um array JSON posicional de 18 valores, sem
-nomes de campos (a GS continua a aceitar arrays antigos de 17 valores). A
+O conteúdo cifrado pela USB é um array JSON posicional de 20 valores, sem
+nomes de campos (a GS continua a aceitar arrays antigos de 17 e 18 valores). A
 ordem é fixa: `[mission_time_ms, sensor_status, temperature,
 humidity, pressure, gas_resistance_kohm, eco2, tvoc, lux, uv_millivolts,
 oxygen_percent, mag_x, mag_y, mag_z, sound_adc_sum,
-sound_adc_sum_squares, sound_sample_count, huskylens_id]`. Uma medição
+sound_adc_sum_squares, sound_sample_count, huskylens_id,
+visible_light_counts, infrared_light_counts]`. Uma medição
 indisponível aparece como `null`, sem deslocar as posições seguintes; o ID
 HuskyLens é `null` quando não há deteção. O CanSat ID está no envelope
 autenticado; a GS obtém o número de sequência a partir do nonce autenticado.
 USB e APC220 mantêm sequências independentes e prefixos de nonce distintos,
 para que pacotes recebidos por ligações diferentes não reutilizem nonces.
 Pela USB, o conteúdo AES-GCM é o array JSON. Pelo APC220, a telemetria atual
-é codificada num frame binário compacto de 101 bytes, abaixo do buffer de
+é codificada num frame binário compacto de 109 bytes, abaixo do buffer de
 256 bytes indicado para o módulo.
 
-O frame APC220 versão 2 tem esta estrutura: `C3 5A` (sincronização), versão
-`02`, CanSat ID (1 byte), nonce (12 bytes), ciphertext (69 bytes) e tag
-AES-GCM (16 bytes). O plaintext binário é little-endian e tem 69 bytes:
+O frame APC220 versão 3 tem esta estrutura: `C3 5A` (sincronização), versão
+`03`, CanSat ID (1 byte), nonce (12 bytes), ciphertext (77 bytes) e tag
+AES-GCM (16 bytes). O plaintext binário é little-endian e tem 77 bytes:
 `mission_time_ms` uint32, estado dos sensores (1 byte; bits 0–4 para BME680,
 SGP30, TSL2561, HMC5883L e SEN0465; bits 5–6 para MAX4466 e UV configurados;
-bit 7 para HuskyLens pronta), 12 valores float32
+bit 7 para HuskyLens pronta), 14 valores float32
 (`temperature`, `humidity`, `pressure`, `gas_resistance_kohm`, `eco2`,
-`tvoc`, `lux`, `uv_millivolts`, `oxygen_percent`, `mag_x`, `mag_y`, `mag_z`),
+`tvoc`, `lux`, `visible_light_counts`, `infrared_light_counts`,
+`uv_millivolts`, `oxygen_percent`, `mag_x`, `mag_y`, `mag_z`),
 `sound_adc_sum` uint32, `sound_adc_sum_squares` uint64 e
 `sound_sample_count` uint16, seguido de `huskylens_id` int16 (-1 significa
 sem deteção). NaN significa uma leitura indisponível; zero amostras significa
-que as estatísticas do som não estão disponíveis. A GS também aceita frames
-versão 1, de 99 bytes, sem o campo HuskyLens.
+que as estatísticas do som não estão disponíveis. Os canais visível e IR são
+contagens brutas do sensor e não representam lux. A GS também aceita frames
+versão 1 de 99 bytes e versão 2 de 101 bytes.
 
 ## Bibliotecas Arduino
 
@@ -189,12 +192,12 @@ IDE e inicia a GS no modo binário APC220:
 py -3 groundstation_serial.py --port COM8 --apc220-binary
 ```
 
-O rádio transmite cinco frames binários AES-GCM de 101 bytes por segundo. O
+O rádio transmite cinco frames binários AES-GCM de 109 bytes por segundo. O
 produto indica buffer de 256 bytes e alcance especificado a 9600 bps; o
-formato compacto cabe no buffer e ocupa cerca de 52,6% da capacidade da UART
+formato compacto cabe no buffer e ocupa cerca de 56,8% da capacidade da UART
 a 9600 baud (8N1). O recetor continua a aceitar os frames anteriores de
-99 bytes. O desempenho RF real depende da configuração dos módulos e deve
-ser confirmado em teste.
+99 e 101 bytes. O desempenho RF real depende da configuração dos módulos e
+deve ser confirmado em teste.
 
 ## Dados e limitações nesta fase
 
