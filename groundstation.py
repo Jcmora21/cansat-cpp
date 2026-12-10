@@ -54,7 +54,7 @@ CSV_DECIMAL_COLUMNS = {
     "altura_hipsometrica",
     "velocidade",
     "aceleracao",
-    "forca_g",
+    "aceleracao_vertical_estimada",
     "temperatura",
     "t0_referencia_c",
     "humidade",
@@ -66,12 +66,6 @@ CSV_DECIMAL_COLUMNS = {
     "lux",
     "visible_light_counts",
     "infrared_light_counts",
-    "acc_x",
-    "acc_y",
-    "acc_z",
-    "gyro_x",
-    "gyro_y",
-    "gyro_z",
     "pitch",
     "roll",
     "yaw",
@@ -115,6 +109,7 @@ csv_headers = [
     "altura_hipsometrica",
     "velocidade",
     "aceleracao",
+    "aceleracao_vertical_estimada",
     "temperatura",
     "t0_referencia_c",
     "humidade",
@@ -127,12 +122,6 @@ csv_headers = [
     "visible_light_counts",
     "infrared_light_counts",
     "paraquedas",
-    "acc_x",
-    "acc_y",
-    "acc_z",
-    "gyro_x",
-    "gyro_y",
-    "gyro_z",
     "pitch",
     "roll",
     "yaw",
@@ -1116,6 +1105,7 @@ def update_ground_station_calculations(parsed):
         parsed["altura"] = altura
         parsed["velocidade"] = None
         parsed["aceleracao"] = None
+        parsed["aceleracao_vertical_estimada"] = None
 
         with cansats_lock:
             cansat = get_cansat_state(cansat_id)
@@ -1129,13 +1119,9 @@ def update_ground_station_calculations(parsed):
                     velocity = (altura - previous_altura) / (delta_ms / 1000.0)
                     parsed["velocidade"] = velocity
                     if previous_velocity is not None:
-                        parsed["aceleracao"] = (
+                        parsed["aceleracao_vertical_estimada"] = (
                             velocity - previous_velocity
                         ) / (delta_ms / 1000.0)
-                        if not is_finite_number(parsed.get("forca_g")):
-                            parsed["forca_g"] = (
-                                parsed["aceleracao"] / STANDARD_GRAVITY_M_S2
-                            )
                     cansat["last_derived_velocity"] = velocity
                 else:
                     cansat["last_derived_velocity"] = None
@@ -1616,7 +1602,6 @@ def transport_receiver(transport_factory=UDPTransport):
                 "altura": data_block.get("altura", data_block.get("altitude")),
                 "velocidade": data_block.get("velocity"),
                 "aceleracao": data_block.get("acceleration"),
-                "forca_g": data_block.get("force_g"),
                 "temperatura": data_block.get("temperature"),
                 "humidade": data_block.get("humidity"),
                 "pressao": data_block.get("pressure"),

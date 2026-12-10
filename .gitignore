@@ -7,8 +7,7 @@ Sensores/CanSat/build/
 simulador/simulador
 simulador/simulador.exe
 estacao/estacao
-dados_voo/
-dados_voo/
 __pycache__/
 *.pyc
 Sensores/CanSat/CanSatSecrets.h
+dados_voo/

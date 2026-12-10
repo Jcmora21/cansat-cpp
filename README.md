@@ -49,7 +49,7 @@ os atuais incluem O₂, som, resistência do gás e magnetómetro.
 | `data.altura` | Altura. O simulador expressa em metros. A GS também aceita `data.altitude` para compatibilidade com emissores antigos. | Número finito | `152.35` |
 | `data.velocity` | Velocidade vertical. O simulador expressa em m/s. | Número finito | `32.1` |
 | `data.acceleration` | Aceleração. O simulador expressa em m/s². | Número finito | `23.7` |
-| `data.force_g` | Força específica / aceleração medida em unidades de g. | Número finito | `3.4` |
+| `data.force_g` | Campo legado usado pelo simulador; o CanSat real não tem acelerómetro e não mede Força-G. | Número finito | `3.4` |
 | `data.temperature` | Temperatura. O simulador expressa em °C. | Número finito | `18.2` |
 | `data.humidity` | Humidade relativa. O simulador expressa em percentagem. | Número finito | `55.0` |
 | `data.pressure` | Pressão atmosférica. O simulador expressa em hPa. | Número finito | `995.8` |
@@ -61,12 +61,8 @@ os atuais incluem O₂, som, resistência do gás e magnetómetro.
 | `data.lux` | Iluminância. O simulador expressa em lux. | Número finito | `43800` |
 | `data.visible_light_counts` | Canal visível aproximado do TSL2561 (`broadband - infrared`), em contagens ADC; não é lux. | Número finito; opcional | `1200` |
 | `data.infrared_light_counts` | Canal infravermelho bruto do TSL2561, em contagens ADC. | Número finito; opcional | `350` |
-| `data.acc_x` | Aceleração no eixo X do acelerómetro. | Número finito | `0.02` |
-| `data.acc_y` | Aceleração no eixo Y do acelerómetro. | Número finito | `-0.01` |
-| `data.acc_z` | Aceleração no eixo Z do acelerómetro. | Número finito | `2.4` |
-| `data.gyro_x` | Velocidade angular no eixo X do giroscópio. | Número finito | `0.1` |
-| `data.gyro_y` | Velocidade angular no eixo Y do giroscópio. | Número finito | `-0.2` |
-| `data.gyro_z` | Velocidade angular no eixo Z do giroscópio. | Número finito | `120.0` |
+| `data.acc_x`, `data.acc_y`, `data.acc_z` | Campos usados pelo simulador; não são medidos pelo CanSat real. | Número finito | `0.02`, `-0.01`, `2.4` |
+| `data.gyro_x`, `data.gyro_y`, `data.gyro_z` | Campos usados pelo simulador; o CanSat real não tem giroscópio. | Número finito | `0.1`, `-0.2`, `120.0` |
 | `data.pitch` | Atitude de arfagem. O simulador expressa em graus. | Número finito | `88.2` |
 | `data.roll` | Atitude de rolamento. O simulador expressa em graus. | Número finito | `135.0` |
 | `data.yaw` | Atitude de guinada. O simulador expressa em graus. | Número finito | `45.0` |
@@ -83,6 +79,11 @@ os atuais incluem O₂, som, resistência do gás e magnetómetro.
 | `link.rssi` | Potência do sinal recebido. O simulador expressa em dBm; `null` se não disponível. | Número finito ou `null` | `-78.5` |
 | `link.snr` | Relação sinal/ruído. O simulador expressa em dB; `null` se não disponível. | Número finito ou `null` | `9.4` |
 | `link.packet_loss` | Estimativa da perda de pacotes reportada pelo emissor. O simulador envia `0.0` ou `2.5`. | Número finito; opcional | `0.0` |
+
+Quando a GS calcula a altitude barométrica, também estima a aceleração vertical
+pela segunda diferença da altitude e apresenta-a como
+`aceleracao_vertical_estimada` (m/s²). É uma estimativa derivada da pressão,
+não uma leitura de acelerómetro nem Força-G.
 
 `data` e `link` têm de ser objetos JSON com os respetivos campos, não texto
 contendo JSON. Nos emissores sem encriptação, o CRC é calculado sobre o objeto
