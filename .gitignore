@@ -10,3 +10,4 @@ estacao/estacao
 __pycache__/
 *.pyc
 Sensores/CanSat/CanSatSecrets.h
+dados_voo/
