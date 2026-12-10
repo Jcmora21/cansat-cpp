@@ -1,0 +1,331 @@
+CALCULOS E RELACOES DA GROUND STATION CANSAT
+============================================
+
+Este documento descreve os calculos que a Ground Station (GS) executa no
+servidor Python ou na interface Web. Distingue calculos derivados de valores
+recebidos e de heuristicas de apresentacao.
+
+IMPORTANTE SOBRE O HARDWARE
+---------------------------
+O CanSat real tem um magnetometro HMC5883L de tres eixos. Este mede o campo
+magnetico X, Y e Z; nao mede aceleracao. A GS nao calcula Forca-G a partir da
+bussola.
+
+Os campos force_g, acc_x/y/z e gyro_x/y/z existem no simulador/protocolo, mas
+nao representam leituras de sensores presentes no CanSat real. A aceleracao
+vertical estimada pela GS e outra grandeza: deriva da altitude barometrica e
+e apresentada em m/s2, nunca como Forca-G.
+
+1. TEMPO DE MISSAO E ORDEM DOS PACOTES
+--------------------------------------
+
+Conversao do tempo recebido:
+    tempo_s = mission_time_ms / 1000
+
+A GS mantem um deslocamento de tempo por CanSat. Se o ESP32 reiniciar e tanto
+a sequencia como o tempo bruto da missao diminuirem, escolhe um deslocamento
+para que o primeiro tempo normalizado apos o reinicio fique 200 ms depois do
+ultimo tempo normalizado conhecido:
+    deslocamento_novo = tempo_normalizado_anterior + 200 ms - tempo_bruto_novo
+    tempo_normalizado = tempo_bruto + deslocamento
+
+Pacotes com sequencia repetida sao contados como duplicados. Quando chega uma
+sequencia superior a ultima recebida, cada numero de sequencia ausente entre
+as duas e registado provisoriamente como perdido. Se um pacote atrasado ou
+incompleto chegar depois, a GS corrige essa contagem. Nao e calculada uma
+percentagem de perda nesta logica: sao contagens de pacotes.
+
+2. REFERENCIAS AUTOMATICAS P0 E T0
+-----------------------------------
+
+As medias sao independentes para cada CanSat e usam apenas pacotes validos e
+nao fora de ordem.
+
+P0 automatico:
+    janela = primeiros 600 000 ms (10 min) da missao
+    aceitar pressao se 100 <= pressao_hPa <= 1200
+    P0 = soma das pressoes aceites / numero de amostras aceites
+
+T0 automatico:
+    janela = primeiros 300 000 ms (5 min) da missao
+    aceitar temperatura se -100 < temperatura_C < 100
+    T0 = soma das temperaturas aceites / numero de amostras aceites
+
+A amostra e recolhida apenas enquanto o tempo normalizado for menor que o
+limite da respetiva janela. O fim manual congela a mesma media das amostras
+validas ja recolhidas; nao inventa amostras. A barra passa a 100%, mas o
+estado identifica que o fim foi manual. A janela sem amostras nao produz uma
+referencia valida.
+
+Progresso natural:
+    tempo_decorrido = limitar(tempo_normalizado, 0, duracao_da_janela)
+    progresso_percentual = 100 * tempo_decorrido / duracao_da_janela
+
+Quando o fim manual e solicitado, a GS regista o tempo decorrido limitado a
+janela. A representacao visual da barra e 100%, independentemente desse tempo.
+
+P0 manual:
+    usa a pressao definida para o CanSat selecionado, entre 100 e 1200 hPa
+    na ausencia de referencia manual valida, o calculo barometrico usa
+    a pressao recebida no pacote se valida; caso contrario usa 1013,25 hPa
+
+No modo automatico, a media P0 so fica ativa como referencia depois do fim
+natural ou manual da janela e se existir pelo menos uma amostra valida.
+
+3. ALTITUDE BAROMETRICA
+-----------------------
+
+Se o pacote ja trouxer uma altitude numerica valida, a GS preserva esse valor.
+Se nao trouxer altitude e houver pressao P positiva e referencia P0 valida,
+a GS estima a altitude pela equacao barometrica:
+
+    h = 44330 * (1 - (P / P0) ^ 0,190294957)
+
+Onde:
+    h  = altitude estimada, em metros
+    P  = pressao atmosferica atual, em hPa
+    P0 = pressao de referencia, em hPa
+
+Este calculo depende da referencia P0 escolhida e das hipoteses da equacao
+barometrica; nao e uma medicao direta de altitude.
+
+4. ALTITUDE HIPSOMETRICA
+------------------------
+
+Depois de T0 estar concluida e valida, a GS calcula a altitude hipsometrica
+quando P, P0 e T0 sao validos:
+
+    h_hyps = (R_d * T_K / g) * ln(P0 / P)
+    
+    T_K = T0_C + 273,15
+
+Onde:
+    h_hyps = altitude hipsometrica, em metros
+    R_d = 287,05 J/(kg*K), constante especifica do ar seco
+    T_K = temperatura media T0 convertida para Kelvin
+    g = 9,80665 m/s2
+    P0 = pressao de referencia, em hPa
+    P = pressao atual, em hPa
+
+A GS so publica esta altitude se a media T0 estiver concluida, T_K for
+positivo e as pressoes estiverem no intervalo valido de 100 a 1200 hPa.
+
+5. VELOCIDADE E ACELERACAO VERTICAL ESTIMADAS
+----------------------------------------------
+
+Quando a GS calcula altitude barometrica, calcula tambem a velocidade
+vertical a partir de duas altitudes consecutivas:
+
+    delta_t = (tempo_atual_ms - tempo_anterior_ms) / 1000
+    v_vertical = (h_atual - h_anterior) / delta_t
+
+Se existir tambem uma velocidade anterior valida:
+
+    a_vertical_estimada =
+        (v_vertical_atual - v_vertical_anterior) / delta_t
+
+O resultado e gravado como aceleracao_vertical_estimada, em m/s2. A
+aceleracao estimada so e calculada quando:
+    - a GS esta a calcular a altitude a partir da pressao;
+    - existe uma altitude e velocidade anteriores;
+    - delta_t e positivo e nao excede 2 segundos.
+
+Na primeira amostra, ou quando o intervalo entre amostras nao e valido, a
+estimativa nao esta disponivel. Esta aceleracao e uma segunda diferenca da
+altitude barometrica; ruido de pressao, P0, cadencia ou movimento afeta-a.
+Nao equivale a uma leitura de acelerometro nem a Forca-G.
+
+Convencao do sinal para altitude/velocidade derivadas:
+    v_vertical > 0: altitude a aumentar
+    v_vertical < 0: altitude a diminuir
+
+6. RUMO DA BUSSOLA
+------------------
+
+Se o pacote ja trouxer heading numerico, a GS conserva esse rumo. Se nao
+trouxer heading, mas trouxer componentes magneticas X e Y validas, calcula:
+
+    heading_graus = graus(atan2(mag_y, mag_x)) modulo 360
+
+Esta conversao usa o plano horizontal e nao compensa a inclinacao do CanSat.
+Os componentes mag_x, mag_y e mag_z continuam a ser campos magneticos; nao
+sao aceleracoes.
+
+7. CONVERSAO DO SENSOR UV
+------------------------
+
+Se o pacote nao trouxer um indice UV valido mas trouxer uv_millivolts:
+
+    UV = limitar(((uv_mV - 6) * 10) / (900 - 6), 0, 10)
+
+O limite inferior e 0 e o superior e 10. Se o indice UV ja vier no pacote, a
+GS nao o substitui por esta conversao.
+
+8. SOM: RMS E NIVEL RELATIVO
+----------------------------
+
+Se o firmware enviar soma das amostras, soma dos quadrados e numero de
+amostras N > 0, a GS calcula:
+
+    media_ADC = soma_ADC / N
+    variancia = soma_quadrados_ADC / N - media_ADC^2
+    RMS_ADC = sqrt(max(0, variancia))
+
+O max(0, ...) evita a raiz de um valor negativo devido a arredondamento.
+Se existir um RMS valido no pacote, ele nao e substituido.
+
+Se nao houver sound_level_dbfs valido e RMS_ADC > 0:
+
+    RMS_seno_fundo_escala = 2047,5 / sqrt(2)
+    dBFS = 20 * log10(RMS_ADC / RMS_seno_fundo_escala)
+
+dBFS e um nivel digital relativo e nao e dB SPL calibrado.
+
+9. ESTATISTICAS DE GRAFICOS E REGRESSAO
+---------------------------------------
+
+Para cada grafico, os indicadores usam os valores finitos disponiveis no
+conjunto de dados mostrado:
+
+    minimo = min(valores)
+    maximo = max(valores)
+    media = soma(valores) / numero_de_valores
+
+A regressao linear da altitude usa apenas as amostras cujo tempo esta dentro
+do intervalo escolhido pelo utilizador. Para n pontos (t_i, h_i):
+
+    t_media = soma(t_i) / n
+    h_media = soma(h_i) / n
+    declive = soma((t_i - t_media) * (h_i - h_media))
+              / soma((t_i - t_media)^2)
+    intercecao = h_media - declive * t_media
+    h(t) = declive * t + intercecao
+
+O declive representa a variacao de altitude por segundo (m/s). Sao
+necessarios pelo menos dois pontos e variacao de tempo nao nula. A linha e
+uma regressao descritiva; nao altera a telemetria nem o calculo de altitude.
+
+Escala visual dos eixos Y:
+    graficos gerais: margem de 60% do valor absoluto em cada extremo
+    grafico de pressao: margem = max(20% da amplitude dos dados, 0,05 hPa)
+    intervalo constante: e adicionada margem minima para evitar escala nula
+
+Estas margens alteram apenas a escala desenhada, nao os valores.
+
+10. INDICADOR DE PARAQUEDAS / ESTADO DE VOO
+-------------------------------------------
+
+A interface usa a velocidade recebida se numerica; caso contrario, se houver
+duas altitudes e tempos, estima:
+
+    v = (h_atual - h_anterior) / (t_atual - t_anterior)
+
+Depois usa regras heuristicas:
+    subida se a altitude aumentar mais de 0,3 m, ou se velocidade > 0,5 m/s
+    e o texto do estado indicar subida;
+    queda livre se nao estiver na regra de subida e abs(v) > 12 m/s;
+    nos outros casos classifica como descida controlada.
+
+Na descida controlada, o texto "paraquedas aberto" depende do indicador
+booleano recebido do paraquedas. Estas regras nao detetam fisicamente a
+abertura do paraquedas quando o sinal do sensor/firmware nao existe.
+
+11. ESTIMATIVA VISUAL DE VENTO
+------------------------------
+
+A direcao apresentada e yaw do pacote, interpretado aproximadamente como
+direcao do vento. E convertido para um dos 16 pontos cardeais, com setores
+de 22,5 graus:
+
+    indice = round((yaw modulo 360) / 22,5) modulo 16
+
+Quando a GS considera que ha descida e yaw numerico:
+
+    v = abs(velocidade_vertical), ou 0 se indisponivel
+    residual = max(0, v - 4,5)
+    vento_km_h = min(40, residual * 3,6 * 1,2 + 3)
+    intervalo apresentado = vento_km_h ate vento_km_h + 2 km/h
+
+O fator 3,6 converte m/s para km/h. Os fatores 1,2, 4,5 e +3 sao uma
+heuristica aproximada; a GS nao mede velocidade horizontal nem vento real.
+Yaw tambem nao e necessariamente rumo magnetico: heading e um campo separado.
+
+12. NOTA DE HABITABILIDADE
+--------------------------
+
+Temperatura, pressao, humidade, UV, eCO2, TVOC e luminosidade recebem uma
+classe por intervalos definidos na interface:
+    verde = 2 pontos
+    amarelo = 1 ponto
+    vermelho = 0 pontos
+
+Oxigenio e apenas informativo e nao entra na nota. Para cada parametro i,
+com peso w_i e pontos p_i:
+
+    nota = round(100 * soma(p_i * w_i) / soma(2 * w_i))
+
+A nota so e calculada com parametros validos; o divisor considera apenas os
+parametros validos e nao informativos. A nota e uma heuristica ilustrativa
+com limites configurados na interface, nao uma avaliacao cientifica de
+habitabilidade.
+
+Os intervalos atualmente configurados:
+    temperatura: verde 0 <= v <= 35 C; amarelo -15 <= v < 0 ou
+    35 < v <= 50 C
+    pressao: verde 300 <= v <= 1100 hPa; amarelo 50 <= v < 300 ou
+    1100 < v <= 1500 hPa
+    humidade: verde 20 <= v <= 80%; amarelo 5 <= v < 20 ou
+    80 < v <= 95%
+    UV: verde 0 <= v <= 3; amarelo 3 < v <= 7
+    eCO2: verde 300 <= v <= 1000 ppm; amarelo 150 <= v < 300 ou
+    1000 < v <= 5000 ppm
+    TVOC: verde 0 <= v <= 300 ppb; amarelo 300 < v <= 1000 ppb
+    luminosidade: verde 1000 <= v <= 120000 lx; amarelo 50 <= v < 1000
+    ou 120000 < v <= 200000 lx
+Os valores fora dos intervalos verde/amarelo ficam vermelhos.
+
+13. DESVIOS INDICADOS NA INTERFACE
+----------------------------------
+
+Estes desvios sao texto informativo; a GS nao os aplica como correcao aos
+valores:
+    BME680: temperatura +/-1 C, pressao +/-0,6 hPa, humidade +/-3%
+    TSL2561: iluminancia +/-40% da leitura de lux
+    HMC5883L: rumo magnetico +/-1,5 graus
+    sensor de oxigenio: +/-10% do valor mostrado
+
+Para o oxigenio, o texto numerico e calculado como:
+    desvio = 0,1 * abs(oxygen_percent)
+
+14. ARREDONDAMENTO, UNIDADES E CSV
+----------------------------------
+
+A interface arredonda os numeros apresentados:
+    arredondado = round((valor + epsilon) * 10^casas) / 10^casas
+
+O numero de casas depende do campo e do indicador; a telemetria geral usa
+normalmente duas casas. Valores cujo resultado arredondado e zero sao
+mostrados como zero, nunca como -0.
+
+Na exportacao CSV, campos decimais finitos convertem o ponto decimal em
+virgula para Excel em configuracao regional portuguesa. Isto e apenas
+formatacao; nao muda o valor numerico. Unidades nao sao convertidas pela GS,
+exceto:
+    mission_time_ms -> segundos (divisao por 1000)
+    tempo de voo -> diferenca em segundos
+    aceleracao UV em mV -> indice UV (formula da secao 7)
+    rumo atan2 em radianos -> graus (formula da secao 6)
+    velocidade de vento estimada m/s -> km/h (fator 3,6 na secao 11)
+
+15. VALORES RECEBIDOS SEM FORMULA NA GS
+---------------------------------------
+
+Temperatura, humidade, pressao, eCO2, TVOC, lux, oxigenio, resistencia do
+gas, aceleracao/Forca-G do simulador e leituras magneticas sao mantidos como
+valores recebidos, salvo as derivacoes explicitamente descritas acima. A GS
+nao aplica uma correcao de humidade aos gases nem calcula uma Forca-G a
+partir do magnetometro.
+
+Ficheiros de implementacao de referencia:
+    groundstation.py
+    web/index.html
