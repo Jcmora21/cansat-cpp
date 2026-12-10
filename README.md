@@ -136,6 +136,19 @@ altura, velocidade, aceleração e outros valores derivados; o campo
 **P0 ao nível do mar (hPa)** aplica-se localmente por CanSat. A HuskyLens e a
 ligação APC220 estão descritas em [Sensores/CanSat/README.md](Sensores/CanSat/README.md).
 O dicionário de IDs é guardado localmente no navegador e não é transmitido.
+O P0 pode ser definido em modo manual ou automático. No modo automático, a GS
+faz, por CanSat, a média das pressões válidas recebidas nos primeiros 600 s do
+tempo de missão (cerca de 3000 leituras a 5 Hz) e só aplica esse P0 quando a
+janela termina; até lá, altitude, velocidade e aceleração derivadas ficam
+indisponíveis no modo automático. Para uma referência de lançamento útil, o CanSat deve
+permanecer à mesma altitude durante esses 10 minutos; caso a GS não receba
+leituras válidas nessa janela, o painel indica que é necessário usar o modo
+manual.
+O painel inclui ainda um altímetro hipsométrico: a GS calcula T0 pela média
+das temperaturas válidas dos primeiros 300 s (cerca de 1500 leituras a 5 Hz)
+e usa essa temperatura média e o mesmo P0 ativo para calcular uma segunda
+altitude. O indicador mostra o progresso da recolha e só apresenta altitude
+quando T0 e P0 estão disponíveis.
 
 ## Estrutura
 

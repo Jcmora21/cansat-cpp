@@ -249,6 +249,18 @@ deve ser confirmado em teste.
    associada a esse ID; sem seleção, é usada para o último CanSat que
    transmitiu. Altitude, velocidade e aceleração passam a ser calculadas pela
    GS e guardadas no CSV.
+5. Em alternativa, ativa **P0 automático**. A GS calcula, independentemente
+   para cada CanSat, a média das pressões válidas recebidas entre 0 e 600 s
+   de tempo de missão (cerca de 3000 amostras a 5 Hz) e aplica-a quando a
+   janela termina; até lá, altitude, velocidade e aceleração derivadas ficam
+   indisponíveis. Para usar essa média como referência de lançamento, mantém
+   o CanSat à mesma altitude durante os primeiros 10 minutos. Se a GS começar
+   a receber depois da janela ou não houver leituras válidas, o painel avisa
+   que o P0 automático não ficou disponível; usa então o modo manual.
+6. O altímetro hipsométrico usa o mesmo P0 ativo e a média das temperaturas
+   válidas dos primeiros 300 s (cerca de 1500 leituras a 5 Hz) como T0. O
+   painel apresenta o progresso dessa média e só mostra a altitude quando
+   T0 e P0 estão disponíveis; a recolha de T0 é independente do modo P0.
 
 O agendamento USB e APC220 usa intervalos nominais de 200 ms. Aos 190 ms o
 firmware guarda uma cópia dos valores em cache para o pacote seguinte; se não
