@@ -487,6 +487,7 @@
         let replayPlaying = false;
         let replayTimer = null;
         let replaySpeed = 1;
+        let liveViewSnapshot = null;
         const lastAltByCansat = {};
         const lastTempoByCansat = {};
         let windSamples = []; // {dx, dy, dt} approx during descent
@@ -802,6 +803,17 @@
 
                 let scaleMin = dataMin - Math.abs(dataMin) * 0.6;
                 let scaleMax = dataMax + Math.abs(dataMax) * 0.6;
+
+                const minimumRange = chart.canvas.id === 'chartAlt'
+                    ? 100
+                    : chart.canvas.id === 'chartVel'
+                        ? 20
+                        : null;
+                if (minimumRange !== null && scaleMax - scaleMin < minimumRange) {
+                    const midpoint = (dataMin + dataMax) / 2;
+                    scaleMin = midpoint - minimumRange / 2;
+                    scaleMax = midpoint + minimumRange / 2;
+                }
 
                 if (chart.canvas.id === 'chartPress') {
                     const padding = Math.max((dataMax - dataMin) * 0.2, 0.05);
@@ -2938,6 +2950,7 @@ function selectCansat(id) {
                     processPacket(data, false);
 
                 } else if (message.type === "cansat_status") {
+                    if (currentMode === 'replay') return;
                     const id = message.cansat_id;
 
                     if (id !== undefined && id !== null) {
@@ -3082,7 +3095,165 @@ function selectCansat(id) {
 
         connectWebSocket();
         // ========== FASE 4: Replay ==========
+        function cloneViewState(value) {
+            return JSON.parse(JSON.stringify(value));
+        }
+
+        function captureLiveViewState() {
+            return {
+                rawDataLog: cloneViewState(rawDataLog),
+                cansatOverview: cloneViewState(cansatOverview),
+                cansatData: cloneViewState(cansatData),
+                cansatOfflinePeriods: cloneViewState(cansatOfflinePeriods),
+                sensorWidgetDataByCansat: cloneViewState(sensorWidgetDataByCansat),
+                latestSensorWidgetData: cloneViewState(latestSensorWidgetData),
+                currentState,
+                lastPhaseTime,
+                lastPhaseLabelTime,
+                lastAltByCansat: cloneViewState(lastAltByCansat),
+                lastTempoByCansat: cloneViewState(lastTempoByCansat),
+                windSamples: cloneViewState(windSamples),
+                latestCansatId,
+                selectedCansat,
+                viewMode,
+                statusText: document.getElementById('status').innerText,
+                p0Input: document.getElementById('p0Input').value,
+                p0CommandStatus: document.getElementById('p0CommandStatus').textContent
+            };
+        }
+
+        function replaceObjectContents(target, source) {
+            Object.keys(target).forEach(key => delete target[key]);
+            Object.assign(target, source);
+        }
+
+        function clearLiveViewForReplay() {
+            rawDataLog = [];
+            replaceObjectContents(cansatOverview, {});
+            replaceObjectContents(cansatData, {});
+            replaceObjectContents(cansatOfflinePeriods, {});
+            replaceObjectContents(sensorWidgetDataByCansat, {});
+            replaceObjectContents(lastAltByCansat, {});
+            replaceObjectContents(lastTempoByCansat, {});
+            latestSensorWidgetData = {};
+            latestCansatId = null;
+            selectedCansat = null;
+            viewMode = 'general';
+            windSamples = [];
+
+            clearDashboardChartsOnly();
+            document.getElementById('selectedCansat').textContent = '🌐 Modo Geral';
+            document.getElementById('p0Input').value = '1013.25';
+            document.getElementById('p0Target').textContent =
+                'CanSat destino: à espera de telemetria';
+            document.getElementById('p0CommandStatus').textContent = '';
+            document.getElementById('p0AutoProgressLabel').textContent =
+                'A aguardar telemetria do CanSat…';
+            document.getElementById('p0AutoProgressPercent').textContent = '0%';
+            document.getElementById('p0AutoProgressBar').value = 0;
+            document.getElementById('p0AutoMean').textContent =
+                'Média provisória: indisponível';
+            document.getElementById('p0FinishNowButton').disabled = true;
+            document.getElementById('t0AutoProgressLabel').textContent =
+                'A aguardar telemetria do CanSat…';
+            document.getElementById('t0AutoProgressPercent').textContent = '0%';
+            document.getElementById('t0AutoProgressBar').value = 0;
+            document.getElementById('t0AutoMean').textContent =
+                'Média provisória: indisponível';
+            document.getElementById('t0FinishNowButton').disabled = true;
+            document.getElementById('liveRssi').textContent = '—';
+            document.getElementById('liveSnr').textContent = '—';
+            document.getElementById('paraDot').className = 'para-dot';
+            document.getElementById('paraLabel').textContent = '—';
+            document.getElementById('paraSub').textContent = 'Aguardando telemetria…';
+            document.getElementById('freefallAlert').style.display = 'none';
+            drawWindRose(null, null);
+            clearCockpitGauges();
+            updateHabitability({});
+            renderCansatOverview();
+            document.getElementById('cansatOverviewBody').innerHTML =
+                '<tr><td colspan="9" style="text-align:center;padding:15px;color:#94a3b8;">Aguardando CanSats...</td></tr>';
+            if (btnGeneral) btnGeneral.style.display = 'none';
+        }
+
+        function restoreLiveViewState(snapshot) {
+            rawDataLog = snapshot.rawDataLog;
+            replaceObjectContents(cansatOverview, snapshot.cansatOverview);
+            replaceObjectContents(cansatData, snapshot.cansatData);
+            replaceObjectContents(cansatOfflinePeriods, snapshot.cansatOfflinePeriods);
+            replaceObjectContents(sensorWidgetDataByCansat, snapshot.sensorWidgetDataByCansat);
+            replaceObjectContents(lastAltByCansat, snapshot.lastAltByCansat);
+            replaceObjectContents(lastTempoByCansat, snapshot.lastTempoByCansat);
+            latestSensorWidgetData = snapshot.latestSensorWidgetData;
+            currentState = snapshot.currentState;
+            lastPhaseTime = snapshot.lastPhaseTime;
+            lastPhaseLabelTime = snapshot.lastPhaseLabelTime;
+            windSamples = snapshot.windSamples;
+            latestCansatId = snapshot.latestCansatId;
+            selectedCansat = snapshot.selectedCansat;
+            viewMode = snapshot.viewMode;
+
+            renderCansatOverview();
+            document.getElementById('selectedCansat').textContent =
+                selectedCansat === null
+                    ? '🌐 Modo Geral'
+                    : `🛰️ CanSat ${selectedCansat} selecionado`;
+            if (selectedCansat === null) {
+                rebuildChartsForGeneral();
+            } else {
+                rebuildChartsForSelectedCansat();
+            }
+
+            const target = selectedCansat ?? latestCansatId;
+            const latestData = target === null || target === undefined
+                ? latestSensorWidgetData
+                : sensorWidgetDataByCansat[target] || latestSensorWidgetData;
+            updateSensorWidget(latestData);
+            if (latestData && latestData.cansat_id !== undefined) {
+                updateAutomaticP0Status(latestData);
+                updateAutomaticT0Status(latestData);
+                updateParachute(latestData);
+                updateWind(latestData);
+                updateHabitability(latestData);
+            } else {
+                updateHabitability({});
+            }
+            windSamples = snapshot.windSamples;
+            refreshCockpitGauges();
+            updateP0Target();
+            document.getElementById('p0Input').value = snapshot.p0Input;
+            document.getElementById('p0CommandStatus').textContent =
+                snapshot.p0CommandStatus;
+            document.getElementById('status').innerText = snapshot.statusText;
+        }
+
         function setMode(mode) {
+            if (mode === currentMode) return;
+
+            if (mode === 'replay' && currentMode === 'live') {
+                liveViewSnapshot = captureLiveViewState();
+                clearLiveViewForReplay();
+            } else if (mode === 'live' && currentMode === 'replay') {
+                stopReplay();
+                currentMode = 'live';
+                document.getElementById('btnLive').classList.add('active');
+                document.getElementById('btnReplay').classList.remove('active');
+                document.getElementById('replayBar').classList.remove('visible');
+                const badge = document.getElementById('modeBadge');
+                badge.textContent = 'MODO LIVE';
+                badge.className = 'mode-badge live';
+
+                if (liveViewSnapshot) {
+                    const snapshot = liveViewSnapshot;
+                    liveViewSnapshot = null;
+                    restoreLiveViewState(snapshot);
+                } else {
+                    document.getElementById('status').innerText =
+                        'MODO LIVE — Aguardando dados…';
+                }
+                return;
+            }
+
             currentMode = mode;
             document.getElementById('btnLive').classList.toggle('active', mode === 'live');
             document.getElementById('btnReplay').classList.toggle('active', mode === 'replay');
@@ -3690,6 +3861,7 @@ function selectCansat(id) {
         }
 
         function clearDashboard(notifyServer = true) {
+            liveViewSnapshot = null;
             rawDataLog = [];
             Object.keys(cansatOverview).forEach(key => delete cansatOverview[key]);
             Object.keys(cansatData).forEach(key => delete cansatData[key]);
