@@ -47,13 +47,16 @@ discarded_while_paused = 0
 MAX_FLIGHT_HISTORY = 2000
 CSV_DELIMITER = ";"
 TELEMETRY_INTERVAL_MS = 200
+STANDARD_GRAVITY_M_S2 = 9.80665
 CSV_DECIMAL_COLUMNS = {
     "tempo",
     "altura",
+    "altura_hipsometrica",
     "velocidade",
     "aceleracao",
     "forca_g",
     "temperatura",
+    "t0_referencia_c",
     "humidade",
     "pressao",
     "eco2",
@@ -97,6 +100,11 @@ aes_telemetry_key = None
 aes_key_checked = False
 aes_key_error_logged = False
 sea_level_pressure_by_cansat = {}
+manual_sea_level_pressure_by_cansat = {}
+P0_AUTO_WINDOW_MS = 10 * 60 * 1000
+T0_AUTO_WINDOW_MS = 5 * 60 * 1000
+DRY_AIR_GAS_CONSTANT_J_KG_K = 287.05
+p0_mode = "automatic"
 
 csv_headers = [
     "id",
@@ -104,9 +112,11 @@ csv_headers = [
     "tempo",
     "estado",
     "altura",
+    "altura_hipsometrica",
     "velocidade",
     "aceleracao",
     "temperatura",
+    "t0_referencia_c",
     "humidade",
     "pressao",
     "eco2",
@@ -169,14 +179,32 @@ def format_csv_for_export(contents):
                 continue
             value = row[index]
             try:
-                is_finite_decimal = math.isfinite(float(value)) and "." in value
+                numeric_value = float(value)
             except ValueError:
                 continue
-            if is_finite_decimal:
+            if not math.isfinite(numeric_value):
+                continue
+            if numeric_value == 0:
+                value = value.lstrip("+-")
+            if numeric_value == 0 or "." in value:
                 row[index] = value.replace(".", ",")
         writer.writerow(row)
 
     return ("\ufeff" + output.getvalue()).encode("utf-8")
+
+
+def normalize_negative_zero(value):
+    """Converte floats exatamente iguais a -0 para 0 em estruturas de telemetria."""
+    if isinstance(value, dict):
+        return {
+            key: normalize_negative_zero(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [normalize_negative_zero(item) for item in value]
+    if type(value) is float and value == 0:
+        return 0.0
+    return value
 
 
 csv_file, csv_writer = init_csv(csv_filename)
@@ -742,6 +770,14 @@ def set_cansat_sea_level_pressure(message):
         }
 
     with cansats_lock:
+        if p0_mode != "manual":
+            return {
+                "type": "p0_status",
+                "status": "error",
+                "reason": "automatic_mode_enabled",
+                "cansat_id": cansat_id,
+            }
+        manual_sea_level_pressure_by_cansat[cansat_id] = float(pressure)
         sea_level_pressure_by_cansat[cansat_id] = float(pressure)
         cansat = get_cansat_state(cansat_id)
         cansat["last_derived_time_ms"] = None
@@ -755,8 +791,127 @@ def set_cansat_sea_level_pressure(message):
     }
 
 
+def set_p0_mode(message):
+    """Altera o modo P0 e aplica médias automáticas já disponíveis."""
+    global p0_mode
+    mode = message.get("mode")
+    if mode not in ("manual", "automatic"):
+        return {
+            "type": "p0_mode_status",
+            "status": "error",
+            "reason": "invalid_mode",
+            "mode": p0_mode,
+        }
+
+    with cansats_lock:
+        p0_mode = mode
+        sea_level_pressure_by_cansat.clear()
+        if mode == "automatic":
+            for cansat_id, cansat in cansats.items():
+                if (
+                    cansat["auto_p0_window_complete"]
+                    and cansat["auto_p0_sample_count"] > 0
+                ):
+                    sea_level_pressure_by_cansat[cansat_id] = (
+                        cansat["auto_p0_pressure_sum"]
+                        / cansat["auto_p0_sample_count"]
+                    )
+        else:
+            sea_level_pressure_by_cansat.update(
+                manual_sea_level_pressure_by_cansat
+            )
+        for cansat in cansats.values():
+            cansat["last_derived_time_ms"] = None
+            cansat["last_derived_altura"] = None
+            cansat["last_derived_velocity"] = None
+
+    return {
+        "type": "p0_mode_status",
+        "status": "applied",
+        "mode": mode,
+    }
+
+
+def finish_reference_calculation(message):
+    """Interrompe a média P0 ou T0 atual e fixa as amostras já recolhidas."""
+    reference = message.get("reference")
+    cansat_id = message.get("cansat_id")
+    if reference not in ("p0", "t0") or type(cansat_id) is not int:
+        return {
+            "type": "finish_reference_status",
+            "status": "error",
+            "reason": "invalid_request",
+            "reference": reference,
+            "cansat_id": cansat_id,
+        }
+
+    with cansats_lock:
+        cansat = cansats.get(cansat_id)
+        if cansat is None:
+            return {
+                "type": "finish_reference_status",
+                "status": "error",
+                "reason": "cansat_not_found",
+                "reference": reference,
+                "cansat_id": cansat_id,
+            }
+
+        prefix = f"auto_{reference}"
+        complete_key = f"{prefix}_window_complete"
+        count_key = f"{prefix}_sample_count"
+        if cansat[complete_key]:
+            return {
+                "type": "finish_reference_status",
+                "status": "already_complete",
+                "reference": reference,
+                "cansat_id": cansat_id,
+            }
+        if cansat[count_key] == 0:
+            return {
+                "type": "finish_reference_status",
+                "status": "error",
+                "reason": "no_valid_samples",
+                "reference": reference,
+                "cansat_id": cansat_id,
+            }
+
+        window_ms = P0_AUTO_WINDOW_MS if reference == "p0" else T0_AUTO_WINDOW_MS
+        elapsed_ms = min(
+            max(cansat["last_normalized_mission_time_ms"] or 0, 0),
+            window_ms,
+        )
+        cansat[complete_key] = True
+        cansat[f"{prefix}_ended_manually"] = True
+        cansat[f"{prefix}_manual_elapsed_ms"] = elapsed_ms
+
+        sample_sum_key = (
+            "auto_p0_pressure_sum"
+            if reference == "p0"
+            else "auto_t0_temperature_sum"
+        )
+        sample_count = cansat[count_key]
+        mean = cansat[sample_sum_key] / sample_count
+        if reference == "p0":
+            if p0_mode == "automatic":
+                sea_level_pressure_by_cansat[cansat_id] = mean
+            cansat["last_derived_time_ms"] = None
+            cansat["last_derived_altura"] = None
+            cansat["last_derived_velocity"] = None
+
+    return {
+        "type": "finish_reference_status",
+        "status": "applied",
+        "reference": reference,
+        "cansat_id": cansat_id,
+        "sample_count": sample_count,
+        "mean": mean,
+        "elapsed_ms": elapsed_ms,
+        "window_ms": window_ms,
+    }
+
+
 def update_ground_station_calculations(parsed):
-    """Normaliza tempo e calcula na GS UV, altura, velocidade, rumo e som."""
+    """Normaliza tempo e calcula na GS UV, altitudes, velocidade, rumo e som."""
     cansat_id = parsed.get("cansat_id")
     raw_mission_time = parsed.get("mission_time_ms")
     sequence = parsed.get("sequence")
@@ -811,13 +966,103 @@ def update_ground_station_calculations(parsed):
         if rebooted or previous_raw_time is None or raw_mission_time >= previous_raw_time:
             cansat["last_raw_mission_time_ms"] = raw_mission_time
             cansat["last_normalized_mission_time_ms"] = normalized_time
+        pressure = parsed.get("pressao")
+        if (
+            not out_of_order
+            and not cansat["auto_p0_window_complete"]
+            and normalized_time < P0_AUTO_WINDOW_MS
+            and is_finite_number(pressure)
+            and 100.0 <= pressure <= 1200.0
+        ):
+            cansat["auto_p0_pressure_sum"] += pressure
+            cansat["auto_p0_sample_count"] += 1
+        temperature = parsed.get("temperatura")
+        if (
+            not out_of_order
+            and not cansat["auto_t0_window_complete"]
+            and normalized_time < T0_AUTO_WINDOW_MS
+            and is_finite_number(temperature)
+            and -100.0 < temperature < 100.0
+        ):
+            cansat["auto_t0_temperature_sum"] += temperature
+            cansat["auto_t0_sample_count"] += 1
+        if not out_of_order and normalized_time >= P0_AUTO_WINDOW_MS:
+            cansat["auto_p0_window_complete"] = True
+        if not out_of_order and normalized_time >= T0_AUTO_WINDOW_MS:
+            cansat["auto_t0_window_complete"] = True
+        if (
+            p0_mode == "automatic"
+            and cansat["auto_p0_window_complete"]
+            and cansat["auto_p0_sample_count"] > 0
+        ):
+            sea_level_pressure_by_cansat[cansat_id] = (
+                cansat["auto_p0_pressure_sum"]
+                / cansat["auto_p0_sample_count"]
+            )
         reported_reference = parsed.get("sea_level_pressure_hpa")
-        pressure_reference = sea_level_pressure_by_cansat.get(
-            cansat_id,
-            reported_reference
-            if is_finite_number(reported_reference)
-            and 100.0 <= reported_reference <= 1200.0
-            else 1013.25,
+        if p0_mode == "automatic":
+            pressure_reference = (
+                sea_level_pressure_by_cansat.get(cansat_id)
+                if cansat["auto_p0_window_complete"]
+                and cansat["auto_p0_sample_count"] > 0
+                else None
+            )
+        else:
+            pressure_reference = sea_level_pressure_by_cansat.get(
+                cansat_id,
+                reported_reference
+                if is_finite_number(reported_reference)
+                and 100.0 <= reported_reference <= 1200.0
+                else 1013.25,
+            )
+        parsed["p0_mode"] = p0_mode
+        parsed["p0_auto_sample_count"] = cansat["auto_p0_sample_count"]
+        parsed["p0_auto_window_complete"] = cansat["auto_p0_window_complete"]
+        parsed["p0_auto_ready"] = (
+            cansat["auto_p0_window_complete"]
+            and cansat["auto_p0_sample_count"] > 0
+        )
+        parsed["p0_auto_pressure_hpa"] = (
+            cansat["auto_p0_pressure_sum"]
+            / cansat["auto_p0_sample_count"]
+            if cansat["auto_p0_sample_count"] > 0
+            else None
+        )
+        parsed["p0_auto_ended_manually"] = cansat["auto_p0_ended_manually"]
+        parsed["p0_auto_manual_elapsed_ms"] = cansat[
+            "auto_p0_manual_elapsed_ms"
+        ]
+        parsed["p0_auto_elapsed_ms"] = (
+            P0_AUTO_WINDOW_MS
+            if cansat["auto_p0_ended_manually"]
+            else min(max(normalized_time, 0), P0_AUTO_WINDOW_MS)
+        )
+        parsed["p0_auto_progress_percent"] = (
+            100.0 * parsed["p0_auto_elapsed_ms"] / P0_AUTO_WINDOW_MS
+        )
+        parsed["t0_auto_sample_count"] = cansat["auto_t0_sample_count"]
+        parsed["t0_auto_window_complete"] = cansat["auto_t0_window_complete"]
+        parsed["t0_auto_ended_manually"] = cansat["auto_t0_ended_manually"]
+        parsed["t0_auto_manual_elapsed_ms"] = cansat[
+            "auto_t0_manual_elapsed_ms"
+        ]
+        parsed["t0_auto_elapsed_ms"] = (
+            T0_AUTO_WINDOW_MS
+            if cansat["auto_t0_ended_manually"]
+            else min(max(normalized_time, 0), T0_AUTO_WINDOW_MS)
+        )
+        parsed["t0_auto_progress_percent"] = (
+            100.0 * parsed["t0_auto_elapsed_ms"] / T0_AUTO_WINDOW_MS
+        )
+        parsed["t0_auto_ready"] = (
+            cansat["auto_t0_window_complete"]
+            and cansat["auto_t0_sample_count"] > 0
+        )
+        parsed["t0_auto_mean_c"] = (
+            cansat["auto_t0_temperature_sum"]
+            / cansat["auto_t0_sample_count"]
+            if cansat["auto_t0_sample_count"] > 0
+            else None
         )
 
     parsed["mission_time_ms"] = normalized_time
@@ -825,6 +1070,31 @@ def update_ground_station_calculations(parsed):
     parsed["sea_level_pressure_hpa"] = pressure_reference
     if out_of_order:
         return
+
+    temperature_reference = parsed.get("t0_auto_mean_c")
+    parsed["t0_referencia_c"] = (
+        temperature_reference
+        if parsed.get("t0_auto_ready") is True
+        else None
+    )
+    parsed["altura_hipsometrica"] = None
+    pressure = parsed.get("pressao")
+    if (
+        parsed.get("t0_auto_ready") is True
+        and is_finite_number(temperature_reference)
+        and is_finite_number(pressure_reference)
+        and is_finite_number(pressure)
+        and 100.0 <= pressure <= 1200.0
+        and 100.0 <= pressure_reference <= 1200.0
+    ):
+        mean_temperature_kelvin = temperature_reference + 273.15
+        if mean_temperature_kelvin > 0:
+            parsed["altura_hipsometrica"] = (
+                DRY_AIR_GAS_CONSTANT_J_KG_K
+                * mean_temperature_kelvin
+                / STANDARD_GRAVITY_M_S2
+                * math.log(pressure_reference / pressure)
+            )
 
     uv_millivolts = parsed.get("uv_millivolts")
     if not is_finite_number(parsed.get("uv")) and is_finite_number(uv_millivolts):
@@ -835,7 +1105,9 @@ def update_ground_station_calculations(parsed):
 
     pressure = parsed.get("pressao")
     if not is_finite_number(parsed.get("altura")) and (
-        is_finite_number(pressure) and pressure > 0
+        is_finite_number(pressure)
+        and pressure > 0
+        and is_finite_number(pressure_reference)
     ):
         # Equação barométrica; P0 é a pressão de referência configurada no painel.
         altura = 44330.0 * (
@@ -860,6 +1132,10 @@ def update_ground_station_calculations(parsed):
                         parsed["aceleracao"] = (
                             velocity - previous_velocity
                         ) / (delta_ms / 1000.0)
+                        if not is_finite_number(parsed.get("forca_g")):
+                            parsed["forca_g"] = (
+                                parsed["aceleracao"] / STANDARD_GRAVITY_M_S2
+                            )
                     cansat["last_derived_velocity"] = velocity
                 else:
                     cansat["last_derived_velocity"] = None
@@ -921,6 +1197,16 @@ def new_cansat_state():
         "last_derived_time_ms": None,
         "last_derived_altura": None,
         "last_derived_velocity": None,
+        "auto_p0_pressure_sum": 0.0,
+        "auto_p0_sample_count": 0,
+        "auto_p0_window_complete": False,
+        "auto_p0_ended_manually": False,
+        "auto_p0_manual_elapsed_ms": None,
+        "auto_t0_temperature_sum": 0.0,
+        "auto_t0_sample_count": 0,
+        "auto_t0_window_complete": False,
+        "auto_t0_ended_manually": False,
+        "auto_t0_manual_elapsed_ms": None,
         # Sets permitem consultas rápidas; deques limitam a memória usada.
         "seen_sequences": set(),
         "seen_sequence_order": deque(),
@@ -1452,6 +1738,7 @@ def transport_receiver(transport_factory=UDPTransport):
 
                 parsed["packet_status"] = "received"
 
+        parsed = normalize_negative_zero(parsed)
         update_auto_csv_logging(parsed)
         normalized_payload = json.dumps(parsed, separators=(",", ":"), allow_nan=False)
 
@@ -1549,6 +1836,13 @@ async def ws_handler(websocket):
             past_packets = flight_history[:]
             state_event = receiving_state_event()
         await websocket.send(json.dumps(state_event))
+        with cansats_lock:
+            current_p0_mode = p0_mode
+        await websocket.send(json.dumps({
+            "type": "p0_mode_status",
+            "status": "applied",
+            "mode": current_p0_mode,
+        }))
         for past_packet in past_packets:
             await websocket.send(past_packet)
 
@@ -1577,6 +1871,7 @@ async def ws_handler(websocket):
                 with cansats_lock:
                     cansats.clear()
                     sea_level_pressure_by_cansat.clear()
+                    manual_sea_level_pressure_by_cansat.clear()
                 print("🗑️ [Server] Dados da sessão limpos a pedido do cliente.")
                 await broadcast(json.dumps({"type": "dashboard_cleared"}))
                 await broadcast(json.dumps(receiving_state_event()))
@@ -1595,6 +1890,12 @@ async def ws_handler(websocket):
             elif data.get("type") == "set_p0":
                 result = set_cansat_sea_level_pressure(data)
                 await websocket.send(json.dumps(result))
+            elif data.get("action") == "set_p0_mode":
+                result = set_p0_mode(data)
+                await broadcast(json.dumps(result))
+            elif data.get("action") == "finish_reference_calculation":
+                result = finish_reference_calculation(data)
+                await broadcast(json.dumps(result))
             elif data.get("type") == "command":
                 result = handle_command(data)
                 await websocket.send(json.dumps(result))

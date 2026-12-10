@@ -148,6 +148,7 @@
         .sensor-reading { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-top: 1px solid #1e293b; font-size: 0.78em; }
         .sensor-reading-name { color: #94a3b8; }
         .sensor-reading-value { color: #38bdf8; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+        .sensor-uncertainty { margin-top: 7px; color: #94a3b8; font-size: 0.72em; line-height: 1.4; }
         .husky-dictionary-box { max-width: 640px; text-align: left; }
         .husky-dictionary-form { display: grid; grid-template-columns: 110px 1fr auto; gap: 8px; margin: 16px 0; }
         .husky-dictionary-form input { min-width: 0; background: #0f172a; color: #e2e8f0; border: 1px solid #475569; border-radius: 4px; padding: 8px; }
@@ -374,7 +375,12 @@
         <div class="gauge-card">
             <canvas id="gaugeAlt" width="200" height="200"></canvas>
             <div class="gauge-value" id="valAlt">— m</div>
-            <div class="gauge-label">Altímetro</div>
+            <div class="gauge-label">Altímetro barométrico</div>
+        </div>
+        <div class="gauge-card">
+            <canvas id="gaugeAltHypsometric" width="200" height="200"></canvas>
+            <div class="gauge-value" id="valAltHypsometric">— m</div>
+            <div class="gauge-label">Altímetro hipsométrico</div>
         </div>
         <div class="gauge-card">
             <canvas id="gaugeVSI" width="200" height="200"></canvas>
@@ -384,23 +390,52 @@
     </div>
 
     <div class="telemetry-card">
-        <h3>📏 Referência de pressão para altura</h3>
+        <h3>Valores de referência para a altitude</h3>
         <div style="display:flex;align-items:end;gap:10px;flex-wrap:wrap;">
-            <label for="p0Input" style="display:flex;flex-direction:column;gap:4px;font-size:0.85em;color:#cbd5e1;">
-                P0 ao nível do mar (hPa)
-                <input id="p0Input" type="number" min="100" max="1200" step="0.01" value="1013.25"
-                       style="background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:4px;padding:8px;">
+            <label for="p0ManualToggle" style="display:flex;align-items:center;gap:7px;font-size:0.85em;color:#cbd5e1;">
+                <input id="p0ManualToggle" type="checkbox" onchange="requestP0Mode(this.checked ? 'manual' : 'automatic')">
+                P0 manual
             </label>
             <span id="p0Target" style="font-size:0.85em;color:#94a3b8;">CanSat destino: à espera de telemetria</span>
-            <button class="btn btn-export" id="btnSetP0" onclick="applyP0ToGroundStation()">Aplicar P0</button>
-            <span id="p0CommandStatus" role="status" style="font-size:0.85em;color:#94a3b8;"></span>
+            <div id="manualP0Controls" style="display:none;align-items:end;gap:10px;flex-wrap:wrap;">
+                <label for="p0Input" style="display:flex;flex-direction:column;gap:4px;font-size:0.85em;color:#cbd5e1;">
+                    P0 ao nível do mar (hPa)
+                    <input id="p0Input" type="number" min="100" max="1200" step="0.01" value="1013.25"
+                           style="background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:4px;padding:8px;">
+                </label>
+                <button class="btn btn-export" id="btnSetP0" onclick="applyP0ToGroundStation()">Aplicar P0</button>
+            </div>
         </div>
-        <div style="font-size:0.78em;color:#64748b;margin-top:8px;">
-            Introduz a pressão de referência ao nível do mar em hPa. A GS usa este valor
-            para calcular altura, velocidade e aceleração do CanSat selecionado
-            (ou do último a transmitir).
-            Intervalo aceite: 100–1200 hPa.
+        <div id="p0ModeDescription" style="font-size:0.78em;color:#64748b;margin-top:8px;">
+            Automático: média independente das pressões válidas nos primeiros 10 minutos da missão (0–600 s). Para uma referência de lançamento fiável, mantém o CanSat à mesma altitude nessa janela.
         </div>
+        <div id="automaticP0Progress" style="display:block;margin-top:10px;">
+            <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;color:#cbd5e1;font-size:0.82em;">
+                <span id="p0AutoProgressLabel">A aguardar telemetria do CanSat…</span>
+                <span id="p0AutoProgressPercent">0%</span>
+            </div>
+            <progress id="p0AutoProgressBar" max="100" value="0"
+                      style="width:100%;height:12px;margin:5px 0;accent-color:#38bdf8;"></progress>
+            <div id="p0AutoMean" role="status" style="font-size:0.85em;color:#e2e8f0;">
+                Média provisória: indisponível
+            </div>
+            <button id="p0FinishNowButton" class="btn btn-cancel" type="button"
+                    onclick="finishReferenceNow('p0')" disabled>Terminar agora</button>
+        </div>
+        <div id="automaticT0Progress" style="margin-top:10px;">
+            <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;color:#cbd5e1;font-size:0.82em;">
+                <span id="t0AutoProgressLabel">A aguardar telemetria do CanSat…</span>
+                <span id="t0AutoProgressPercent">0%</span>
+            </div>
+            <progress id="t0AutoProgressBar" max="100" value="0"
+                      style="width:100%;height:12px;margin:5px 0;accent-color:#f59e0b;"></progress>
+            <div id="t0AutoMean" role="status" style="font-size:0.85em;color:#e2e8f0;">
+                Média provisória: indisponível
+            </div>
+            <button id="t0FinishNowButton" class="btn btn-cancel" type="button"
+                    onclick="finishReferenceNow('t0')" disabled>Terminar agora</button>
+        </div>
+        <div id="p0CommandStatus" role="status" style="font-size:0.85em;color:#94a3b8;margin-top:6px;"></div>
     </div>
 
     <!-- Painel de Telemetria Completa no Topo -->
@@ -669,8 +704,8 @@
                     const interceptSign = regression.intercept < 0 ? '−' : '+';
                     const interceptMagnitude = Math.abs(regression.intercept);
                     const equationText =
-                        `h(t) = ${regression.slope.toFixed(2)}t ${interceptSign} ` +
-                        `${interceptMagnitude.toFixed(2)} m`;
+                        `h(t) = ${formatNumber(regression.slope, 2)}t ${interceptSign} ` +
+                        `${formatNumber(interceptMagnitude, 2)} m`;
                     equations.push(
                         viewMode === 'general' && chart.data.datasets.length > 1
                             ? `${dataset.label}: ${equationText}`
@@ -763,6 +798,13 @@
                 let scaleMin = dataMin - Math.abs(dataMin) * 0.6;
                 let scaleMax = dataMax + Math.abs(dataMax) * 0.6;
 
+                if (chart.canvas.id === 'chartPress') {
+                    const padding = Math.max((dataMax - dataMin) * 0.2, 0.05);
+                    scale.min = dataMin - padding;
+                    scale.max = dataMax + padding;
+                    return;
+                }
+
                 // Um intervalo constante em zero precisa de uma amplitude mínima válida.
                 if (scaleMin === scaleMax) {
                     const padding = Math.max(Math.abs(dataMin) * 0.6, 1);
@@ -798,7 +840,7 @@
                                     const rawLabel = this.getLabelForValue(value);
                                     if (!rawLabel) return '';
                                     const num = parseFloat(rawLabel.toString().replace('s', ''));
-                                    return isNaN(num) ? rawLabel : num.toFixed(2) + 's';
+                                    return isNaN(num) ? rawLabel : formatNumber(num, 2) + 's';
                                 }
                             }
                         }, 
@@ -808,7 +850,7 @@
                             ticks: {
                                 color: '#94a3b8',
                                 callback: value => Number.isFinite(Number(value))
-                                    ? Number(value).toFixed(2)
+                                    ? formatNumber(value, 2)
                                     : value
                             }
                         } 
@@ -819,12 +861,12 @@
                             callbacks: {
                                 title: items => {
                                     const time = parseChartTime(items[0]?.label);
-                                    return time === null ? '' : `${time.toFixed(2)} s`;
+                                    return time === null ? '' : `${formatNumber(time, 2)} s`;
                                 },
                                 label: context => {
                                     const value = Number(context.parsed.y);
                                     return `${context.dataset.label}: ${
-                                        Number.isFinite(value) ? value.toFixed(2) : context.parsed.y
+                                        Number.isFinite(value) ? formatNumber(value, 2) : context.parsed.y
                                     }`;
                                 }
                             }
@@ -965,7 +1007,7 @@
                                 callback(value) {
                                     const label = this.getLabelForValue(value);
                                     const time = parseChartTime(label);
-                                    return time === null ? label : `${time.toFixed(2)}s`;
+                                    return time === null ? label : `${formatNumber(time, 2)}s`;
                                 }
                             }
                         },
@@ -990,13 +1032,13 @@
                             callbacks: {
                                 title: items => {
                                     const time = parseChartTime(items[0]?.label);
-                                    return time === null ? '' : `${time.toFixed(2)} s`;
+                                    return time === null ? '' : `${formatNumber(time, 2)} s`;
                                 },
                                 label: context => {
                                     const value = Number(context.parsed.y);
                                     const unit = context.dataset.yAxisID === 'yLux' ? ' lx' : ' contagens ADC';
                                     return `${context.dataset.label}: ${
-                                        Number.isFinite(value) ? value.toFixed(2) : context.parsed.y
+                                        Number.isFinite(value) ? formatNumber(value, 2) : context.parsed.y
                                     }${unit}`;
                                 }
                             }
@@ -1393,7 +1435,7 @@
                     }
                     valText = (p.decimals !== undefined
                         ? formatTelemetryValue(v, '', p.decimals)
-                        : Number.isInteger(v) ? String(v) : v.toFixed(1)) +
+                        : Number.isInteger(v) ? String(v) : formatNumber(v, 1)) +
                         (p.unit ? ' ' + p.unit : '');
                     if (!p.informational) {
                         const pts = level === 'green' ? 2 : (level === 'yellow' ? 1 : 0);
@@ -1480,18 +1522,18 @@
             if (ascending || (data.estado || '').toLowerCase().match(/descol|ascent|subida|launch/)) {
                 dot.classList.add('yellow');
                 label.textContent = 'Em Descolagem / Subida';
-                sub.textContent = `Vel. vertical ≈ ${vVert.toFixed(1)} m/s`;
+                sub.textContent = `Vel. vertical ≈ ${formatNumber(vVert, 1)} m/s`;
             } else if (speedDown > 12) {
                 dot.classList.add('red');
                 label.textContent = 'QUEDA-LIVRE';
-                sub.textContent = `Velocidade ≈ ${speedDown.toFixed(1)} m/s  (> 12 m/s)`;
+                sub.textContent = `Velocidade ≈ ${formatNumber(speedDown, 1)} m/s  (> 12 m/s)`;
                 alertEl.style.display = 'block';
             } else {
                 // Normal descent / parachute regime
                 const open = paraFlag === true || paraFlag === 1 || paraFlag === '1' || String(paraFlag).toLowerCase() === 'true' || String(paraFlag).toLowerCase() === 'aberto';
                 dot.classList.add('green');
                 label.textContent = open ? 'Paraquedas ABERTO' : 'Descida controlada';
-                sub.textContent = `Vel. vertical ≈ ${speedDown.toFixed(1)} m/s` + (open ? ' (regime pára-quedas)' : '');
+                sub.textContent = `Vel. vertical ≈ ${formatNumber(speedDown, 1)} m/s` + (open ? ' (regime pára-quedas)' : '');
             }
         }
 
@@ -1592,9 +1634,9 @@
 
             if (windDeg !== null && !isNaN(windDeg)) {
                 const card = cardinalFromDeg(windDeg);
-                document.getElementById('windDir').textContent = `${card} ${windDeg.toFixed(0)}°`;
+                document.getElementById('windDir').textContent = `${card} ${formatNumber(windDeg, 0)}°`;
                 document.getElementById('windSpd').textContent = windKmh !== null
-                    ? `${windKmh.toFixed(0)}–${(windKmh + 2).toFixed(0)} km/h (est.)`
+                    ? `${formatNumber(windKmh, 0)}–${formatNumber(windKmh + 2, 0)} km/h (est.)`
                     : '— km/h';
                 drawWindRose(windDeg, windKmh);
             } else {
@@ -1605,8 +1647,8 @@
         }
 
         // ========== FASE 3: Gauges ==========
-        function drawAltimeter(alt) {
-            const canvas = document.getElementById('gaugeAlt');
+        function drawAltitudeGauge(alt, canvasId, valueId, color) {
+            const canvas = document.getElementById(canvasId);
             const ctx = canvas.getContext('2d');
             const cx = 100, cy = 100, r = 85;
             ctx.clearRect(0, 0, 200, 200);
@@ -1641,21 +1683,56 @@
                 ctx.fillText(String(i * 100), lx, ly);
             }
 
-            const val = Math.max(0, Math.min(maxAlt, alt || 0));
-            const ang = (val / maxAlt) * Math.PI * 2 - Math.PI / 2;
-            ctx.beginPath();
-            ctx.moveTo(cx, cy);
-            ctx.lineTo(cx + Math.cos(ang) * (r - 25), cy + Math.sin(ang) * (r - 25));
-            ctx.strokeStyle = '#38bdf8';
-            ctx.lineWidth = 3;
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.arc(cx, cy, 5, 0, Math.PI * 2);
-            ctx.fillStyle = '#38bdf8';
-            ctx.fill();
+            if (Number.isFinite(alt)) {
+                const val = Math.max(0, Math.min(maxAlt, alt));
+                const ang = (val / maxAlt) * Math.PI * 2 - Math.PI / 2;
+                ctx.beginPath();
+                ctx.moveTo(cx, cy);
+                ctx.lineTo(cx + Math.cos(ang) * (r - 25), cy + Math.sin(ang) * (r - 25));
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 3;
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+                ctx.fillStyle = color;
+                ctx.fill();
+            }
 
-            const el = document.getElementById('valAlt');
-            if (el) el.textContent = (alt !== null && !isNaN(alt) ? alt.toFixed(0) : '—') + ' m';
+            const el = document.getElementById(valueId);
+            if (el) el.textContent = (alt !== null && !isNaN(alt) ? formatNumber(alt, 0) : '—') + ' m';
+        }
+
+        function drawAltimeter(alt) {
+            drawAltitudeGauge(alt, 'gaugeAlt', 'valAlt', '#38bdf8');
+        }
+
+        function drawHypsometricAltimeter(data) {
+            const altitude = data.altura_hipsometrica !== undefined &&
+                data.altura_hipsometrica !== null &&
+                Number.isFinite(Number(data.altura_hipsometrica))
+                ? Number(data.altura_hipsometrica)
+                : null;
+            drawAltitudeGauge(
+                altitude,
+                'gaugeAltHypsometric',
+                'valAltHypsometric',
+                '#f59e0b'
+            );
+
+            const label = document.getElementById('t0ReferenceLabel');
+            const sampleCount = Number(data.t0_auto_sample_count) || 0;
+            if (data.t0_auto_ready === true &&
+                data.t0_referencia_c !== undefined &&
+                data.t0_referencia_c !== null &&
+                Number.isFinite(Number(data.t0_referencia_c))) {
+                label.textContent =
+                    `T0 média (5 min): ${formatNumber(data.t0_referencia_c, 2)} °C`;
+            } else if (data.t0_auto_window_complete === true) {
+                label.textContent =
+                    `T0 indisponível: sem leituras válidas (${sampleCount})`;
+            } else {
+                label.textContent = 'T0: a calcular (média de 5 min)';
+            }
         }
 
         function drawVSI(vs) {
@@ -1709,7 +1786,7 @@
             ctx.fill();
 
             const el = document.getElementById('valVSI');
-            if (el) el.textContent = (vs !== null && !isNaN(vs) ? vs.toFixed(1) : '—') + ' m/s';
+            if (el) el.textContent = (vs !== null && !isNaN(vs) ? formatNumber(vs, 1) : '—') + ' m/s';
         }
 
         function updateGauges(data) {
@@ -1731,6 +1808,7 @@
                 if (dt > 0.05) vs = (altura - previousAlt) / dt;
             }
             drawAltimeter(altura);
+            drawHypsometricAltimeter(data);
             drawVSI(vs);
         }
 
@@ -1744,16 +1822,39 @@ let selectedCansat = null;
 let viewMode = 'general';
 let latestCansatId = null;
 let pendingP0CansatId = null;
+let p0Mode = 'automatic';
 
 const cansatOfflinePeriods = {};
+
+function formatNumber(value, decimals = 2) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return String(value);
+
+    const factor = 10 ** decimals;
+    const rounded = Math.round((numeric + Number.EPSILON) * factor) / factor;
+    return (rounded === 0 ? 0 : rounded).toFixed(decimals);
+}
+
+function normalizeNegativeZeroValues(value) {
+    if (Array.isArray(value)) {
+        value.forEach((item, index) => {
+            value[index] = normalizeNegativeZeroValues(item);
+        });
+    } else if (value !== null && typeof value === 'object') {
+        Object.keys(value).forEach(key => {
+            value[key] = normalizeNegativeZeroValues(value[key]);
+        });
+    } else if (typeof value === 'number' && Object.is(value, -0)) {
+        return 0;
+    }
+    return value;
+}
 
 function formatTelemetryValue(value, unit = '', decimals = 2) {
     if (value === undefined) return undefined;
     if (value === null) return 'Indisponível';
     if (decimals !== undefined && Number.isFinite(Number(value))) {
-        const factor = 10 ** decimals;
-        value = (Math.round((Number(value) + Number.EPSILON) * factor) / factor)
-            .toFixed(decimals);
+        value = formatNumber(value, decimals);
     }
     return unit ? `${value} ${unit}` : String(value);
 }
@@ -1762,6 +1863,7 @@ const SENSOR_WIDGETS = [
     {
         name: 'BME680',
         statusKey: 'bme680',
+        uncertainty: 'Desvio indicado: temperatura ±1 °C; pressão ±0,6 hPa; humidade ±3%.',
         readings: [
             { key: 'temperatura', label: 'Temperatura', unit: '°C' },
             { key: 'humidade', label: 'Humidade', unit: '%', decimals: 2 },
@@ -1780,6 +1882,7 @@ const SENSOR_WIDGETS = [
     {
         name: 'TSL2561',
         statusKey: 'tsl2561',
+        uncertainty: 'Erro indicado para a iluminância: ±40% da leitura de lux.',
         readings: [
             { key: 'lux', label: 'Iluminância', unit: 'lx' },
             { key: 'visible_light_counts', label: 'Luz visível (canal)', unit: 'contagens ADC' },
@@ -1789,6 +1892,7 @@ const SENSOR_WIDGETS = [
     {
         name: 'HMC5883L',
         statusKey: 'hmc5883l',
+        uncertainty: 'Desvio indicado para o rumo magnético: ±1,5°.',
         readings: [
             { key: 'mag_x', label: 'Campo magnético X', unit: 'µT' },
             { key: 'mag_y', label: 'Campo magnético Y', unit: 'µT' },
@@ -1812,6 +1916,12 @@ const SENSOR_WIDGETS = [
     {
         name: 'Gravity SEN0465',
         statusKey: 'sen0465',
+        uncertainty: data => {
+            const oxygen = Number(data.oxygen_percent);
+            return Number.isFinite(oxygen)
+                ? `Desvio indicado: ±${(Math.abs(oxygen) * 0.1).toFixed(2)} pontos percentuais (10% da leitura).`
+                : 'Desvio indicado: ±10% do valor de oxigénio apresentado.';
+        },
         readings: [{ key: 'oxygen_percent', label: 'Oxigénio', unit: '%', decimals: 2 }]
     },
     {
@@ -1887,6 +1997,9 @@ function updateSensorWidget(data = {}) {
                 <span class="sensor-reading-value">${value ?? 'Indisponível'}</span>
             </div>`;
         }).join('');
+        const uncertainty = typeof sensor.uncertainty === 'function'
+            ? sensor.uncertainty(data)
+            : sensor.uncertainty;
 
         return `<div class="sensor-item ${level}">
             <div class="sensor-item-head">
@@ -1894,6 +2007,7 @@ function updateSensorWidget(data = {}) {
                 <span class="sensor-state"><span class="sensor-dot ${level}"></span>${state}</span>
             </div>
             ${readingsHtml}
+            ${uncertainty ? `<div class="sensor-uncertainty">${uncertainty}</div>` : ''}
         </div>`;
     }).join('');
 }
@@ -1996,6 +2110,8 @@ function selectGeneral() {
     document.getElementById('selectedCansat').textContent = '🌐 Modo Geral';
     if (latestCansatId !== null && sensorWidgetDataByCansat[latestCansatId]) {
         updateSensorWidget(sensorWidgetDataByCansat[latestCansatId]);
+        updateAutomaticP0Status(sensorWidgetDataByCansat[latestCansatId]);
+        updateAutomaticT0Status(sensorWidgetDataByCansat[latestCansatId]);
     }
     rebuildChartsForGeneral();
     console.log("Modo Geral selecionado");
@@ -2204,6 +2320,8 @@ function selectCansat(id) {
     updateP0Target();
     if (sensorWidgetDataByCansat[id]) {
         updateSensorWidget(sensorWidgetDataByCansat[id]);
+        updateAutomaticP0Status(sensorWidgetDataByCansat[id]);
+        updateAutomaticT0Status(sensorWidgetDataByCansat[id]);
     }
     rebuildChartsForSelectedCansat();
     console.log("CanSat selecionado:", selectedCansat);
@@ -2313,6 +2431,7 @@ function selectCansat(id) {
         function processPacket(data, fromReplay = false) {
             if (!fromReplay && currentMode === 'replay') return; // ignore live while in replay
             if (!fromReplay && !captureEnabled) return;
+            normalizeNegativeZeroValues(data);
             if (data.altura === undefined || data.altura === null) {
                 data.altura = data.altitude;
             }
@@ -2329,6 +2448,8 @@ function selectCansat(id) {
             if (data.cansat_id !== undefined && data.cansat_id !== null) {
                 latestCansatId = data.cansat_id;
                 updateP0Target();
+                updateAutomaticP0Status(data);
+                updateAutomaticT0Status(data);
             }
             
             if (data.cansat_id !== undefined && data.cansat_id !== null) {
@@ -2396,8 +2517,14 @@ function selectCansat(id) {
                 data.sea_level_pressure_hpa !== null &&
                 (selectedCansat === null || data.cansat_id === selectedCansat)) {
                 const p0Input = document.getElementById('p0Input');
-                if (document.activeElement !== p0Input) {
-                    p0Input.value = Number(data.sea_level_pressure_hpa).toFixed(2);
+                const reference = p0Mode === 'automatic'
+                    ? data.p0_auto_ready === true
+                        ? data.p0_auto_pressure_hpa
+                        : null
+                    : data.sea_level_pressure_hpa;
+                if (reference !== null && reference !== undefined &&
+                    document.activeElement !== p0Input) {
+                    p0Input.value = formatNumber(reference, 2);
                 }
             }
 
@@ -2406,10 +2533,12 @@ function selectCansat(id) {
                 "Tempo": formatTelemetryValue(data.tempo, "s"),
                 "Estado Voo": formatTelemetryValue(data.estado),
                 "Altura": formatTelemetryValue(data.altura, "m"),
+                "Altura hipsométrica": formatTelemetryValue(data.altura_hipsometrica, "m"),
                 "Velocidade": formatTelemetryValue(data.velocidade, "m/s"),
                 "Força-G": formatTelemetryValue(data.forca_g, "g"),
                 "Aceleração": formatTelemetryValue(data.aceleracao, "m/s²"),
                 "Temperatura": formatTelemetryValue(data.temperatura, "°C"),
+                "Temperatura de referência T0": formatTelemetryValue(data.t0_referencia_c, "°C"),
                 "Humidade": formatTelemetryValue(data.humidade, "%", 2),
                 "Pressão": formatTelemetryValue(data.pressao, "hPa"),
                 "P0 nível do mar": formatTelemetryValue(data.sea_level_pressure_hpa, "hPa"),
@@ -2463,8 +2592,172 @@ function selectCansat(id) {
             }
         }
 
+        function updateP0ModeControls(mode) {
+            p0Mode = mode;
+            const automatic = mode === 'automatic';
+            document.getElementById('p0ManualToggle').checked = !automatic;
+            document.getElementById('manualP0Controls').style.display =
+                automatic ? 'none' : 'flex';
+            document.getElementById('automaticP0Progress').style.display =
+                automatic ? 'block' : 'none';
+            document.getElementById('p0ModeDescription').textContent = automatic
+                ? 'Automático: média independente das pressões válidas nos primeiros 10 minutos da missão (0–600 s). Para uma referência de lançamento fiável, mantém o CanSat à mesma altitude nessa janela.'
+                : 'Manual: introduz a pressão de referência e aplica-a ao CanSat selecionado (ou ao último a transmitir). Intervalo aceite: 100–1200 hPa.';
+        }
+
+        function requestP0Mode(mode) {
+            const toggle = document.getElementById('p0ManualToggle');
+            const status = document.getElementById('p0CommandStatus');
+            if (currentMode !== 'live' || ws.readyState !== WebSocket.OPEN) {
+                toggle.checked = p0Mode === 'manual';
+                status.textContent = 'Liga a Ground Station em LIVE para alterar o modo P0.';
+                return;
+            }
+
+            status.textContent = mode === 'automatic'
+                ? 'A ativar P0 automático por CanSat…'
+                : 'A ativar P0 manual…';
+            ws.send(JSON.stringify({ action: 'set_p0_mode', mode }));
+        }
+
+        function formatReferenceElapsed(milliseconds) {
+            const elapsedSeconds = Math.floor(Math.max(0, milliseconds) / 1000);
+            const elapsedMinutes = Math.floor(elapsedSeconds / 60);
+            const remainingSeconds = elapsedSeconds % 60;
+            return `${elapsedMinutes}:${String(remainingSeconds).padStart(2, '0')}`;
+        }
+
+        function updateAutomaticP0Status(data) {
+            if (p0Mode !== 'automatic') return;
+            const target = selectedCansat ?? latestCansatId;
+            if (target === null || target === undefined || data.cansat_id !== target) return;
+
+            const status = document.getElementById('p0CommandStatus');
+            const count = Number(data.p0_auto_sample_count) || 0;
+            const finished = data.p0_auto_window_complete === true;
+            const endedManually = data.p0_auto_ended_manually === true;
+            const progress = Math.max(
+                0,
+                Math.min(100, Number(data.p0_auto_progress_percent) || 0)
+            );
+            const elapsedMs = Math.max(
+                0,
+                Number(data.p0_auto_elapsed_ms) || 0
+            );
+            document.getElementById('p0AutoProgressBar').value = progress;
+            document.getElementById('p0AutoProgressPercent').textContent =
+                `${formatNumber(progress, 1)}%`;
+            document.getElementById('p0AutoProgressLabel').textContent = endedManually
+                ? `CanSat ${target}: interrompido manualmente aos ${formatReferenceElapsed(data.p0_auto_manual_elapsed_ms)} · ${count} leituras válidas`
+                : `CanSat ${target}: ${formatReferenceElapsed(elapsedMs)} de 10:00 · ${count} leituras válidas`;
+            document.getElementById('p0FinishNowButton').disabled =
+                finished || count === 0;
+
+            const meanElement = document.getElementById('p0AutoMean');
+            const mean = Number(data.p0_auto_pressure_hpa);
+            meanElement.textContent = data.p0_auto_pressure_hpa !== undefined &&
+                data.p0_auto_pressure_hpa !== null &&
+                Number.isFinite(mean)
+                ? endedManually
+                    ? `P0 final (interrompido manualmente; não terminou automaticamente): ${formatNumber(mean, 2)} hPa`
+                    : `${data.p0_auto_ready ? 'P0 final' : 'Média provisória'}: ${formatNumber(mean, 2)} hPa`
+                : 'Média provisória: indisponível (sem leituras válidas)';
+
+            if (data.p0_auto_ready === true && endedManually) {
+                status.textContent =
+                    `P0 interrompido manualmente para o CanSat ${target}; não terminou automaticamente.`;
+            } else if (data.p0_auto_ready === true) {
+                status.textContent = `P0 automático calculado com ${count} leituras. A altitude derivada já está ativa.`;
+            } else if (data.p0_auto_window_complete === true) {
+                status.textContent =
+                    `P0 automático indisponível: sem pressões válidas nos primeiros 10 minutos (${count} leituras). A altitude derivada ficará indisponível até definires um P0 Manual.`;
+            } else {
+                status.textContent =
+                    'A recolher pressões; a média apresentada é provisória e ainda não é usada para calcular altitude.';
+            }
+        }
+
+        function updateAutomaticT0Status(data) {
+            const target = selectedCansat ?? latestCansatId;
+            if (target === null || target === undefined || data.cansat_id !== target) return;
+
+            const count = Number(data.t0_auto_sample_count) || 0;
+            const progress = Math.max(
+                0,
+                Math.min(100, Number(data.t0_auto_progress_percent) || 0)
+            );
+            const elapsedMs = Math.max(
+                0,
+                Number(data.t0_auto_elapsed_ms) || 0
+            );
+            const finished = data.t0_auto_window_complete === true;
+            const endedManually = data.t0_auto_ended_manually === true;
+
+            document.getElementById('t0AutoProgressBar').value = progress;
+            document.getElementById('t0AutoProgressPercent').textContent =
+                `${formatNumber(progress, 1)}%`;
+            document.getElementById('t0AutoProgressLabel').textContent = endedManually
+                ? `CanSat ${target}: interrompido manualmente aos ${formatReferenceElapsed(data.t0_auto_manual_elapsed_ms)} · ${count} leituras válidas`
+                : `CanSat ${target}: ${formatReferenceElapsed(elapsedMs)} de 5:00 · ${count} leituras válidas`;
+            document.getElementById('t0FinishNowButton').disabled =
+                finished || count === 0;
+
+            const meanElement = document.getElementById('t0AutoMean');
+            const mean = Number(data.t0_auto_mean_c);
+            if (data.t0_auto_mean_c !== undefined &&
+                data.t0_auto_mean_c !== null &&
+                Number.isFinite(mean)) {
+                meanElement.textContent = endedManually
+                    ? `T0 final (interrompido manualmente; não terminou automaticamente): ${formatNumber(mean, 2)} °C`
+                    : `${data.t0_auto_ready ? 'T0 final' : 'Média provisória'}: ${formatNumber(mean, 2)} °C`;
+            } else if (data.t0_auto_window_complete === true) {
+                meanElement.textContent =
+                    'T0 indisponível: sem leituras válidas nos primeiros 5 minutos';
+            } else {
+                meanElement.textContent = 'Média provisória: indisponível (sem leituras válidas)';
+            }
+        }
+
+        function finishReferenceNow(reference) {
+            const target = selectedCansat ?? latestCansatId;
+            const status = document.getElementById('p0CommandStatus');
+            const data = target === null || target === undefined
+                ? null
+                : sensorWidgetDataByCansat[target];
+            const count = Number(data?.[`${reference}_auto_sample_count`]) || 0;
+            const buttonId = reference === 'p0'
+                ? 'p0FinishNowButton'
+                : 't0FinishNowButton';
+
+            if (currentMode !== 'live' || ws.readyState !== WebSocket.OPEN) {
+                status.textContent = 'Liga a Ground Station em LIVE para terminar a média.';
+                return;
+            }
+            if (target === null || target === undefined || !data) {
+                status.textContent = 'Ainda não foi detetado nenhum CanSat.';
+                return;
+            }
+            if (count === 0) {
+                status.textContent = `Ainda não há leituras válidas para terminar a média ${reference.toUpperCase()}.`;
+                return;
+            }
+
+            document.getElementById(buttonId).disabled = true;
+            status.textContent =
+                `A terminar manualmente a média ${reference.toUpperCase()} do CanSat ${target}…`;
+            ws.send(JSON.stringify({
+                action: 'finish_reference_calculation',
+                reference,
+                cansat_id: target
+            }));
+        }
+
         function applyP0ToGroundStation() {
             const status = document.getElementById('p0CommandStatus');
+            if (p0Mode !== 'manual') {
+                status.textContent = 'Desativa o modo Automático para definir o P0 manualmente.';
+                return;
+            }
             const value = Number(document.getElementById('p0Input').value);
             const cansatId = selectedCansat ?? latestCansatId;
 
@@ -2506,6 +2799,59 @@ function selectCansat(id) {
 
                 if (message.type === "dashboard_cleared") {
                     clearDashboard(false);
+                } else if (message.type === "p0_mode_status") {
+                    if (message.status === 'applied') {
+                        updateP0ModeControls(message.mode);
+                        document.getElementById('p0CommandStatus').textContent =
+                            message.mode === 'automatic'
+                                ? 'Modo automático ativo; a usar os primeiros 10 minutos de cada missão.'
+                                : 'Modo manual ativo.';
+                        const target = selectedCansat ?? latestCansatId;
+                        if (target !== null && target !== undefined) {
+                            const latestData = sensorWidgetDataByCansat[target];
+                            if (latestData) updateAutomaticP0Status(latestData);
+                        }
+                    } else {
+                        document.getElementById('p0ManualToggle').checked =
+                            p0Mode === 'manual';
+                        document.getElementById('p0CommandStatus').textContent =
+                            `Não foi possível alterar o modo P0 (${message.reason || 'erro'}).`;
+                    }
+                } else if (message.type === "finish_reference_status") {
+                    if (message.status === 'applied') {
+                        const prefix = message.reference === 'p0' ? 'p0' : 't0';
+                        const data = {
+                            cansat_id: message.cansat_id,
+                            [`${prefix}_auto_sample_count`]: message.sample_count,
+                            [`${prefix}_auto_window_complete`]: true,
+                            [`${prefix}_auto_ended_manually`]: true,
+                            [`${prefix}_auto_manual_elapsed_ms`]: message.elapsed_ms,
+                            [`${prefix}_auto_elapsed_ms`]: message.window_ms,
+                            [`${prefix}_auto_progress_percent`]: 100
+                        };
+                        if (message.reference === 'p0') {
+                            data.p0_auto_ready = true;
+                            data.p0_auto_pressure_hpa = message.mean;
+                            updateAutomaticP0Status(data);
+                        } else {
+                            data.t0_auto_ready = true;
+                            data.t0_auto_mean_c = message.mean;
+                            updateAutomaticT0Status(data);
+                        }
+                    } else {
+                        const latestData = sensorWidgetDataByCansat[message.cansat_id];
+                        if (latestData) {
+                            if (message.reference === 'p0') {
+                                updateAutomaticP0Status(latestData);
+                            } else if (message.reference === 't0') {
+                                updateAutomaticT0Status(latestData);
+                            }
+                        }
+                        document.getElementById('p0CommandStatus').textContent =
+                            message.status === 'already_complete'
+                                ? `${String(message.reference).toUpperCase()} já terminou o cálculo.`
+                                : `Não foi possível terminar a média (${message.reason || 'erro'}).`;
+                    }
                 } else if (message.type === "receiver_state") {
                     updateCaptureButton(message.enabled, message.discarded_while_paused);
                     updateCsvLoggingStatus(message.csv_logging_enabled);
@@ -2612,11 +2958,13 @@ function selectCansat(id) {
                     if (message.cansat_id === pendingP0CansatId) {
                         document.getElementById('p0CommandStatus').textContent =
                             message.status === 'applied'
-                                ? `P0 ${Number(message.sea_level_pressure_hpa).toFixed(2)} hPa aplicada na GS para o CanSat ${message.cansat_id}.`
-                                : `P0 inválida ou não aplicada (${message.reason || 'erro'}).`;
+                                ? `P0 ${formatNumber(message.sea_level_pressure_hpa, 2)} hPa aplicada na GS para o CanSat ${message.cansat_id}.`
+                                : message.reason === 'automatic_mode_enabled'
+                                    ? 'Desativa o modo Automático para definir o P0 manualmente.'
+                                    : `P0 inválida ou não aplicada (${message.reason || 'erro'}).`;
                         if (message.status === 'applied') {
                             document.getElementById('p0Input').value =
-                                Number(message.sea_level_pressure_hpa).toFixed(2);
+                                formatNumber(message.sea_level_pressure_hpa, 2);
                         }
                         pendingP0CansatId = null;
                     }
@@ -3001,10 +3349,12 @@ function selectCansat(id) {
                 "sequence",
                 "mission_time_ms",
                 "altura",
+                "altura_hipsometrica",
                 "velocidade",
                 "aceleracao",
                 "forca_g",
                 "temperatura",
+                "t0_referencia_c",
                 "humidade",
                 "pressao",
                 "eco2",
@@ -3032,10 +3382,12 @@ function selectCansat(id) {
             const decimalCsvHeaders = new Set([
                 "tempo",
                 "altura",
+                "altura_hipsometrica",
                 "velocidade",
                 "aceleracao",
                 "forca_g",
                 "temperatura",
+                "t0_referencia_c",
                 "humidade",
                 "pressao",
                 "eco2",
@@ -3062,7 +3414,10 @@ function selectCansat(id) {
                 if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) {
                     return value;
                 }
-                return text.replace(".", ",");
+                const normalizedText = Number(text) === 0
+                    ? text.replace(/^[+-]/, '')
+                    : text;
+                return normalizedText.replace(".", ",");
             }
 
             function escapeCSV(value) {
